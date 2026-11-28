@@ -148,9 +148,22 @@ func (r MariaDBStateReader) ReadState(ctx context.Context) (ReconcileState, erro
 		return runner.Run(ctx, mysqlBin, args...)
 	}
 
+	rootDir := r.RootDir
+	if rootDir == "" {
+		rootDir = string(os.PathSeparator)
+	}
+
+	filterMode := "light"
+	if modeBytes, err := os.ReadFile(filepath.Join(rootDir, "etc", "rspamd", "local.d", "lc_filter_mode")); err == nil {
+		marker := strings.TrimSpace(string(modeBytes))
+		if marker == "full" || marker == "full+clamav" {
+			filterMode = "full"
+		}
+	}
+
 	state := ReconcileState{
 		Certs:      make(map[string]CertPair),
-		FilterMode: "light",
+		FilterMode: filterMode,
 	}
 
 	// 1. Read active domains (preferring schema with mail_hostname & uses_shared_mail_host).
