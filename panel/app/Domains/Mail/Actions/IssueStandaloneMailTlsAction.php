@@ -53,6 +53,9 @@ final class IssueStandaloneMailTlsAction
         $keyPath = (string) ($result['key_path'] ?? "/etc/letsencrypt/live/{$mailHost}/privkey.pem");
         $expiresAt = (int) ($result['expires_at'] ?? now()->addDays(90)->timestamp);
 
+        // Persist tls_sni_synced_at immediately so the Inertia redirect reflects Active TLS without a manual refresh.
+        $mailDomain->update(['tls_sni_synced_at' => now()]);
+
         $this->auditLogger->log([
             'user_id' => $actor->id,
             'action' => 'mail.domain.tls_issued',
