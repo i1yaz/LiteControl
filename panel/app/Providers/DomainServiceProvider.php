@@ -56,8 +56,10 @@ use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
 use App\Domains\PhpRuntime\Infrastructure\CliPhpRuntimeAdapter;
 use App\Domains\Security\Contracts\FirewallDriverInterface;
 use App\Domains\Security\Contracts\PanelSslDriverInterface;
+use App\Domains\Security\Contracts\WafDriverInterface;
 use App\Domains\Security\Infrastructure\CliFirewallAdapter;
 use App\Domains\Security\Infrastructure\CliPanelSslAdapter;
+use App\Domains\Security\Infrastructure\CliWafAdapter;
 use App\Domains\ServerOps\Contracts\LogReaderInterface;
 use App\Domains\ServerOps\Contracts\ModuleDriverInterface;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
@@ -114,6 +116,7 @@ class DomainServiceProvider extends ServiceProvider
         $this->app->bind(PhpRuntimeDriverInterface::class, CliPhpRuntimeAdapter::class);
         $this->app->bind(FirewallDriverInterface::class, CliFirewallAdapter::class);
         $this->app->bind(PanelSslDriverInterface::class, CliPanelSslAdapter::class);
+        $this->app->bind(WafDriverInterface::class, CliWafAdapter::class);
         $this->app->bind(SslCertificateInspectorInterface::class, OpenSslCertificateInspectorAdapter::class);
         $this->app->bind(GitProviderDriverInterface::class, GitHubAppDriverAdapter::class);
         $this->app->bind(ProviderDeploymentBindingBridgeInterface::class, EloquentProviderDeploymentBindingBridge::class);

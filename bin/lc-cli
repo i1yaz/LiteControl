@@ -17,6 +17,40 @@ done
 BIN_DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
 BASE_DIR="$(cd "${BIN_DIR}/.." && pwd)"
 
+# Multi-OS direct dispatch for Go-native `waf` subcommand (no Ubuntu-only bash shim)
+_LC_WAF_DISPATCH=0
+_LC_WAF_ARGS=()
+if [[ "${1:-}" == "--json" && "${2:-}" == "waf" ]]; then
+    _LC_WAF_DISPATCH=1
+    _LC_WAF_ARGS=("${@:3}")
+elif [[ "${1:-}" == "waf" ]]; then
+    _LC_WAF_DISPATCH=1
+    _LC_WAF_ARGS=("${@:2}")
+fi
+if [[ "${_LC_WAF_DISPATCH}" -eq 1 ]]; then
+    GO_CLI_BIN="${LC_GO_CLI_BIN:-${BASE_DIR}/bin/lc-cli-go}"
+    if [[ ! -x "${GO_CLI_BIN}" ]]; then
+        go_bin="$(command -v go 2>/dev/null || true)"
+        if [[ -z "${go_bin}" && -x /usr/local/go/bin/go ]]; then
+            go_bin="/usr/local/go/bin/go"
+        fi
+        if [[ -n "${go_bin}" && -d "${BASE_DIR}/cli" ]]; then
+            mkdir -p "$(dirname "${GO_CLI_BIN}")"
+            if (cd "${BASE_DIR}/cli" && CGO_ENABLED=0 "${go_bin}" build -ldflags="-s -w" -o "${GO_CLI_BIN}.tmp" . >/dev/null 2>&1); then
+                chmod 0750 "${GO_CLI_BIN}.tmp"
+                mv -f "${GO_CLI_BIN}.tmp" "${GO_CLI_BIN}"
+            else
+                rm -f "${GO_CLI_BIN}.tmp" 2>/dev/null || true
+            fi
+        fi
+    fi
+    if [[ ! -x "${GO_CLI_BIN}" ]]; then
+        printf '{"status":"error","message":"LiteControl Go CLI binary not found at %s","data":null}\n' "${GO_CLI_BIN}"
+        exit 1
+    fi
+    exec "${GO_CLI_BIN}" waf "${_LC_WAF_ARGS[@]}"
+fi
+
 # shellcheck source=../scripts/ubuntu/lib/common.sh
 source "${BASE_DIR}/scripts/ubuntu/lib/common.sh"
 
@@ -57,6 +91,7 @@ Management Subcommands:
   module   <list|status|install|remove> <ftp|dns|mail|csf|modsecurity|imunifyav>
   pdns     <status|apply-config>
   deploy   <init|run|rollback|env>
+  waf      <detect|install-verify|apply-global|apply-domain|remove-domain|validate|logs>
 EOF
 }
 
