@@ -40,6 +40,8 @@ const modalTitle = computed(() => {
     return `Install ${props.module.title || props.module.key}`;
 });
 
+const hostnameLabel = computed(() => (isWebmail.value ? 'Default Webmail Host' : 'Server Hostname (FQDN)'));
+
 const hostnamePlaceholder = computed(() => (isWebmail.value ? 'webmail.example.com' : 'mail.example.com'));
 
 const hostnameHint = computed(() =>
@@ -76,7 +78,7 @@ const submit = () => {
             <UiInput
                 id="module-install-hostname"
                 v-model="form.hostname"
-                label="Server Hostname (FQDN)"
+                :label="hostnameLabel"
                 :placeholder="hostnamePlaceholder"
                 :hint="hostnameHint"
                 :error="form.errors.hostname"

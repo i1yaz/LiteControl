@@ -28,6 +28,8 @@ func ExecuteMail(args []string) error {
 		return runMailEvictSession(args[1:])
 	case "purge-mailbox":
 		return runMailPurgeMailbox(args[1:])
+	case "purge-domain":
+		return runMailPurgeDomain(args[1:])
 	case "quota-usage":
 		return runMailQuotaUsage(args[1:])
 	case "dkim-generate":
@@ -40,16 +42,6 @@ func ExecuteMail(args []string) error {
 		return runMailFilterDemote(args[1:])
 	case "filter-status":
 		return runMailFilterStatus(args[1:])
-	case "webmail-install":
-		return runMailWebmailInstall(args[1:])
-	case "webmail-uninstall":
-		return runMailWebmailUninstall(args[1:])
-	case "webmail-status":
-		return runMailWebmailStatus(args[1:])
-	case "acme-vhost-provision":
-		return runMailAcmeVhostProvision(args[1:])
-	case "tls-issue":
-		return runMailTlsIssue(args[1:])
 	case "-h", "--help", "help":
 		printMailUsage()
 		return nil
@@ -59,11 +51,18 @@ func ExecuteMail(args []string) error {
 	}
 }
 
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
 func runMailInstallCore(args []string) error {
 	fs := flag.NewFlagSet("mail install-core", flag.ContinueOnError)
 	hostname := fs.String("hostname", "", "Mail server FQDN hostname (required)")
-	dbHost := fs.String("db-host", "127.0.0.1", "MariaDB host")
-	dbName := fs.String("db-name", "litecontrol", "MariaDB database name")
+	dbHost := fs.String("db-host", envOrDefault("MAIL_DB_HOST", "127.0.0.1"), "MariaDB host")
+	dbName := fs.String("db-name", envOrDefault("MAIL_DB_NAME", "litecontrol"), "MariaDB database name")
 	dbUser := fs.String("db-user", "lc_mail_ro", "MariaDB read-only mail user")
 	dbPassword := fs.String("db-password", os.Getenv("MAIL_RO_DB_PASSWORD"), "MariaDB read-only mail password")
 	fallbackCert := fs.String("fallback-cert", "", "Fallback TLS certificate path")
@@ -135,8 +134,8 @@ func runMailUninstallCore(args []string) error {
 func runMailReconcile(args []string) error {
 	fs := flag.NewFlagSet("mail reconcile", flag.ContinueOnError)
 	scope := fs.String("scope", "all", "Reconcile scope: all, sni, dkim, filter, srs")
-	dbHost := fs.String("db-host", "127.0.0.1", "MariaDB host")
-	dbName := fs.String("db-name", "litecontrol", "MariaDB database name")
+	dbHost := fs.String("db-host", envOrDefault("MAIL_DB_HOST", "127.0.0.1"), "MariaDB host")
+	dbName := fs.String("db-name", envOrDefault("MAIL_DB_NAME", "litecontrol"), "MariaDB database name")
 	dbUser := fs.String("db-user", "lc_mail_ro", "MariaDB read-only mail user")
 	dbPassword := fs.String("db-password", os.Getenv("MAIL_RO_DB_PASSWORD"), "MariaDB read-only mail password")
 	certStore := fs.String("cert-store", "", "TLS certificate store directory (defaults to /etc/letsencrypt/live)")
@@ -217,6 +216,32 @@ func runMailPurgeMailbox(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(res)
 }
 
+func runMailPurgeDomain(args []string) error {
+	fs := flag.NewFlagSet("mail purge-domain", flag.ContinueOnError)
+	domain := fs.String("domain", "", "Mail domain (required)")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
+	}
+
+	if *domain == "" {
+		fs.Usage()
+		return fmt.Errorf("--domain is required")
+	}
+
+	res, err := mail.PurgeDomain(context.Background(), mail.PurgeDomainOptions{
+		Domain: *domain,
+	})
+	if err != nil {
+		return err
+	}
+
+	return json.NewEncoder(os.Stdout).Encode(res)
+}
+
 func runMailQuotaUsage(args []string) error {
 	fs := flag.NewFlagSet("mail quota-usage", flag.ContinueOnError)
 	domain := fs.String("domain", "", "Mail domain (required)")
@@ -277,8 +302,8 @@ func runMailDkimRemove(args []string) error {
 	fs := flag.NewFlagSet("mail dkim-remove", flag.ContinueOnError)
 	domain := fs.String("domain", "", "Mail domain (required)")
 	selector := fs.String("selector", "", "DKIM selector (required)")
-	dbHost := fs.String("db-host", "127.0.0.1", "MariaDB host")
-	dbName := fs.String("db-name", "litecontrol", "MariaDB database name")
+	dbHost := fs.String("db-host", envOrDefault("MAIL_DB_HOST", "127.0.0.1"), "MariaDB host")
+	dbName := fs.String("db-name", envOrDefault("MAIL_DB_NAME", "litecontrol"), "MariaDB database name")
 	dbUser := fs.String("db-user", "lc_mail_ro", "MariaDB read-only mail user")
 	dbPassword := fs.String("db-password", os.Getenv("MAIL_RO_DB_PASSWORD"), "MariaDB read-only mail password")
 	skipReconcile := fs.Bool("skip-reconcile", false, "Skip post-removal DKIM reconcile")
@@ -321,8 +346,8 @@ func runMailFilterEnable(args []string) error {
 	fs := flag.NewFlagSet("mail filter-enable", flag.ContinueOnError)
 	driver := fs.String("driver", "rspamd", "Anti-spam filter driver (rspamd)")
 	withClamAV := fs.Bool("with-clamav", false, "Also enable ClamAV antivirus scanning (requires >= 4096 MB RAM)")
-	dbHost := fs.String("db-host", "127.0.0.1", "MariaDB host")
-	dbName := fs.String("db-name", "litecontrol", "MariaDB database name")
+	dbHost := fs.String("db-host", envOrDefault("MAIL_DB_HOST", "127.0.0.1"), "MariaDB host")
+	dbName := fs.String("db-name", envOrDefault("MAIL_DB_NAME", "litecontrol"), "MariaDB database name")
 	dbUser := fs.String("db-user", "lc_mail_ro", "MariaDB read-only mail user")
 	dbPassword := fs.String("db-password", os.Getenv("MAIL_RO_DB_PASSWORD"), "MariaDB read-only mail password")
 	skipPackages := fs.Bool("skip-packages", false, "Skip ClamAV OS package installation")
@@ -361,8 +386,8 @@ func runMailFilterEnable(args []string) error {
 func runMailFilterDemote(args []string) error {
 	fs := flag.NewFlagSet("mail filter-demote", flag.ContinueOnError)
 	driver := fs.String("driver", "rspamd", "Anti-spam filter driver (rspamd)")
-	dbHost := fs.String("db-host", "127.0.0.1", "MariaDB host")
-	dbName := fs.String("db-name", "litecontrol", "MariaDB database name")
+	dbHost := fs.String("db-host", envOrDefault("MAIL_DB_HOST", "127.0.0.1"), "MariaDB host")
+	dbName := fs.String("db-name", envOrDefault("MAIL_DB_NAME", "litecontrol"), "MariaDB database name")
 	dbUser := fs.String("db-user", "lc_mail_ro", "MariaDB read-only mail user")
 	dbPassword := fs.String("db-password", os.Getenv("MAIL_RO_DB_PASSWORD"), "MariaDB read-only mail password")
 	skipReconcile := fs.Bool("skip-reconcile", false, "Skip post-demote filter reconcile")
@@ -416,135 +441,6 @@ func runMailFilterStatus(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(res)
 }
 
-func runMailWebmailInstall(args []string) error {
-	fs := flag.NewFlagSet("mail webmail-install", flag.ContinueOnError)
-	driver := fs.String("driver", "snappymail", "Webmail driver (snappymail)")
-	hostname := fs.String("hostname", "", "Server-level FQDN hostname for webmail (required)")
-	lsphpBin := fs.String("lsphp-bin", "", "Path to lsphp binary")
-	skipReload := fs.Bool("skip-reload", false, "Skip OpenLiteSpeed reload")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
-		return err
-	}
-
-	if *hostname == "" {
-		fs.Usage()
-		return fmt.Errorf("--hostname is required")
-	}
-
-	res, err := mail.WebmailInstall(context.Background(), mail.WebmailInstallOptions{
-		Driver:     *driver,
-		Hostname:   *hostname,
-		LsphpBin:   *lsphpBin,
-		SkipReload: *skipReload,
-	})
-	if err != nil {
-		return err
-	}
-
-	return json.NewEncoder(os.Stdout).Encode(res)
-}
-
-func runMailWebmailUninstall(args []string) error {
-	fs := flag.NewFlagSet("mail webmail-uninstall", flag.ContinueOnError)
-	driver := fs.String("driver", "snappymail", "Webmail driver (snappymail)")
-	skipReload := fs.Bool("skip-reload", false, "Skip OpenLiteSpeed reload")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
-		return err
-	}
-
-	res, err := mail.WebmailUninstall(context.Background(), mail.WebmailUninstallOptions{
-		Driver:     *driver,
-		SkipReload: *skipReload,
-	})
-	if err != nil {
-		return err
-	}
-
-	return json.NewEncoder(os.Stdout).Encode(res)
-}
-
-func runMailWebmailStatus(args []string) error {
-	fs := flag.NewFlagSet("mail webmail-status", flag.ContinueOnError)
-	driver := fs.String("driver", "snappymail", "Webmail driver (snappymail)")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
-		return err
-	}
-
-	res, err := mail.WebmailStatus(context.Background(), mail.WebmailStatusOptions{
-		Driver: *driver,
-	})
-	if err != nil {
-		return err
-	}
-
-	return json.NewEncoder(os.Stdout).Encode(res)
-}
-
-func runMailAcmeVhostProvision(args []string) error {
-	fs := flag.NewFlagSet("mail acme-vhost-provision", flag.ContinueOnError)
-	skipReload := fs.Bool("skip-reload", false, "Skip OpenLiteSpeed reload")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
-		return err
-	}
-
-	res, err := mail.ProvisionAcmeVhost(context.Background(), mail.ProvisionAcmeVhostOptions{
-		SkipReload: *skipReload,
-	})
-	if err != nil {
-		return err
-	}
-
-	return json.NewEncoder(os.Stdout).Encode(res)
-}
-
-func runMailTlsIssue(args []string) error {
-	fs := flag.NewFlagSet("mail tls-issue", flag.ContinueOnError)
-	domain := fs.String("domain", "", "Base mail domain (required; certificate issued for mail.<domain>)")
-	email := fs.String("email", "", "ACME contact email (required)")
-	certStore := fs.String("cert-store", "", "TLS certificate store directory (defaults to /etc/letsencrypt/live)")
-	skipReload := fs.Bool("skip-reload", false, "Skip OpenLiteSpeed reload")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
-		return err
-	}
-
-	if *domain == "" || *email == "" {
-		fs.Usage()
-		return fmt.Errorf("--domain and --email are required")
-	}
-
-	res, err := mail.IssueStandaloneMailTls(context.Background(), mail.IssueStandaloneMailTlsOptions{
-		Domain:       *domain,
-		Email:        *email,
-		CertStoreDir: *certStore,
-		SkipReload:   *skipReload,
-	})
-	if err != nil {
-		return err
-	}
-
-	return json.NewEncoder(os.Stdout).Encode(res)
-}
-
 func printMailUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: lc-mail <subcommand> [flags]")
 	fmt.Fprintln(os.Stderr, "")
@@ -560,9 +456,4 @@ func printMailUsage() {
 	fmt.Fprintln(os.Stderr, "  filter-enable   Upgrade Rspamd-Light to full inbound anti-spam (+ optional --with-clamav)")
 	fmt.Fprintln(os.Stderr, "  filter-demote   Demote Rspamd back to DKIM-Light + outbound ratelimit without touching DKIM keys")
 	fmt.Fprintln(os.Stderr, "  filter-status     Report anti-spam filter mode and running status as JSON")
-	fmt.Fprintln(os.Stderr, "  webmail-install   Provision isolated SnappyMail webmail vhost & LSAPI pool on OpenLiteSpeed")
-	fmt.Fprintln(os.Stderr, "  webmail-uninstall Remove dedicated SnappyMail OpenLiteSpeed vhost and app directory")
-	fmt.Fprintln(os.Stderr, "  webmail-status       Report webmail installation and running status as JSON")
-	fmt.Fprintln(os.Stderr, "  acme-vhost-provision Provision catch-all port-80 OpenLiteSpeed ACME challenge vhost")
-	fmt.Fprintln(os.Stderr, "  tls-issue            Obtain HTTP-01 TLS certificate for standalone mail.<domain>")
 }

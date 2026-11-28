@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import UiModal from '@shared/Ui/UiModal.vue';
 import UiInput from '@shared/Ui/UiInput.vue';
@@ -12,6 +12,14 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    canUseSharedMailHost: {
+        type: Boolean,
+        default: false,
+    },
+    serverMailHostname: {
+        type: String,
+        default: '',
+    },
 });
 
 const emit = defineEmits(['close']);
@@ -22,16 +30,38 @@ const challengeError = ref('');
 
 const form = useForm({
     domain: '',
+    mail_subdomain: 'mail',
+    use_shared_mail_host: false,
     verify_dns_txt: true,
     default_quota_mb: 1024,
     max_accounts: 50,
     outbound_hourly_limit: 200,
 });
 
+const canUseSharedHost = computed(() => props.canUseSharedMailHost && Boolean(props.serverMailHostname));
+
+const cleanDomain = computed(() => form.domain.trim().toLowerCase());
+
+const cleanSubdomain = computed(() =>
+    form.mail_subdomain.trim().toLowerCase().replace(/^\.+|\.+$/g, ''),
+);
+
+const resolvedMailHost = computed(() => {
+    if (form.use_shared_mail_host && props.serverMailHostname) {
+        return props.serverMailHostname;
+    }
+
+    const base = cleanDomain.value || 'example.org';
+
+    return cleanSubdomain.value ? `${cleanSubdomain.value}.${base}` : base;
+});
+
 watch(() => props.show, (visible) => {
     if (visible) {
         form.reset();
         form.clearErrors();
+        form.mail_subdomain = 'mail';
+        form.use_shared_mail_host = false;
         form.verify_dns_txt = true;
         challenge.value = null;
         challengeError.value = '';
@@ -48,7 +78,7 @@ watch(() => form.domain, (newVal) => {
 const generateChallenge = async () => {
     const trimmed = form.domain.trim();
     if (!trimmed) {
-        challengeError.value = 'Enter a domain name first.';
+        challengeError.value = 'Enter an email domain name first.';
         return;
     }
 
@@ -110,33 +140,107 @@ const handleClose = () => {
         <form id="verify-txt-domain-form" class="space-y-4" @submit.prevent="submit">
             <UiAlert variant="info">
                 <p class="text-xs">
-                    Use DNS TXT verification to enable email hosting for a domain whose website is hosted elsewhere. After verification, point
-                    <code class="font-mono">mail.{{ form.domain || 'yourdomain.com' }}</code>
-                    A/AAAA records to this server before requesting an HTTP-01 ACME TLS certificate.
+                    Enter your base domain (e.g. <code class="font-mono">example.org</code>) and optional mail subdomain, then verify ownership via DNS TXT.
                 </p>
             </UiAlert>
 
-            <div class="flex flex-col sm:flex-row sm:items-end gap-2">
-                <div class="flex-1">
-                    <UiInput
-                        id="verify-txt-domain-input"
-                        v-model="form.domain"
-                        label="Domain Name"
-                        placeholder="example.org"
-                        :error="form.errors.domain || challengeError"
-                        :aria-describedby="(form.errors.domain || challengeError) ? 'verify-txt-domain-error' : undefined"
-                        required
-                    />
+            <!-- Mail Host Mode (Admin-only Shared Host toggle) + Single-line Domain Input -->
+            <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label for="verify-txt-domain-input" class="text-xs font-medium text-theme-text-secondary">
+                        {{ form.use_shared_mail_host ? 'Email Domain' : 'Mail Subdomain & Email Domain' }}
+                    </label>
+                    <div v-if="canUseSharedHost" class="flex items-center gap-1">
+                        <button
+                            type="button"
+                            class="px-2 py-0.5 text-[11px] font-medium rounded-theme-sm transition-colors cursor-pointer"
+                            :class="!form.use_shared_mail_host
+                                ? 'bg-theme-accent text-theme-text-on-accent'
+                                : 'bg-theme-bg-surface text-theme-text-secondary hover:text-theme-text-primary'"
+                            @click="form.use_shared_mail_host = false"
+                        >
+                            Custom Subdomain
+                        </button>
+                        <button
+                            type="button"
+                            class="px-2 py-0.5 text-[11px] font-medium rounded-theme-sm transition-colors cursor-pointer"
+                            :class="form.use_shared_mail_host
+                                ? 'bg-theme-accent text-theme-text-on-accent'
+                                : 'bg-theme-bg-surface text-theme-text-secondary hover:text-theme-text-primary'"
+                            @click="form.use_shared_mail_host = true"
+                        >
+                            Server Shared Host
+                        </button>
+                    </div>
                 </div>
-                <UiButton
-                    type="button"
-                    variant="secondary"
-                    :loading="loadingChallenge"
-                    :disabled="!form.domain.trim() || form.processing"
-                    @click="generateChallenge"
-                >
-                    Generate TXT Token
-                </UiButton>
+
+                <div class="flex flex-col sm:flex-row sm:items-stretch gap-2">
+                    <div class="flex flex-1 min-w-0 items-stretch rounded-theme-md border border-theme-border bg-theme-bg-base overflow-hidden focus-within:border-theme-accent">
+                        <template v-if="!form.use_shared_mail_host">
+                            <input
+                                id="verify-txt-subdomain-input"
+                                v-model="form.mail_subdomain"
+                                type="text"
+                                maxlength="63"
+                                placeholder="mail"
+                                aria-label="Mail subdomain"
+                                class="w-20 sm:w-24 px-2.5 py-2 text-xs font-mono bg-transparent text-theme-text-primary focus:outline-none shrink-0"
+                            />
+                            <span class="inline-flex items-center px-2 py-2 text-xs font-mono text-theme-text-muted bg-theme-bg-surface border-x border-theme-border-subtle shrink-0">
+                                .
+                            </span>
+                        </template>
+                        <input
+                            id="verify-txt-domain-input"
+                            v-model="form.domain"
+                            type="text"
+                            maxlength="255"
+                            placeholder="example.org"
+                            aria-label="Email domain"
+                            required
+                            class="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-transparent text-theme-text-primary focus:outline-none"
+                        />
+                    </div>
+                    <UiButton
+                        type="button"
+                        variant="secondary"
+                        class="shrink-0"
+                        :loading="loadingChallenge"
+                        :disabled="!form.domain.trim() || form.processing"
+                        @click="generateChallenge"
+                    >
+                        Generate TXT
+                    </UiButton>
+                </div>
+
+                <p v-if="form.errors.domain || challengeError" class="text-xs text-theme-danger">
+                    {{ form.errors.domain || challengeError }}
+                </p>
+                <p v-if="form.errors.mail_subdomain" class="text-xs text-theme-danger">
+                    {{ form.errors.mail_subdomain }}
+                </p>
+                <p v-if="form.errors.use_shared_mail_host" class="text-xs text-theme-danger">
+                    {{ form.errors.use_shared_mail_host }}
+                </p>
+
+                <!-- Live Preview directly below inputs -->
+                <div class="rounded-theme-md border border-theme-border-subtle bg-theme-bg-surface/30 px-3 py-2 text-[11px] text-theme-text-secondary space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">Email addresses:</span>
+                        <code class="font-mono text-theme-text-primary">user@{{ cleanDomain || 'example.org' }}</code>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">Mail host (MX / IMAP / SMTP):</span>
+                        <code class="font-mono text-theme-text-primary">{{ resolvedMailHost }}</code>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">TLS certificate:</span>
+                        <span v-if="form.use_shared_mail_host" class="font-mono text-theme-text-primary">
+                            Shared ({{ serverMailHostname }})
+                        </span>
+                        <code v-else class="font-mono text-theme-text-primary">{{ resolvedMailHost }}</code>
+                    </div>
+                </div>
             </div>
 
             <div v-if="challenge" class="space-y-3 rounded-theme-md border border-theme-border-subtle bg-theme-bg-surface/40 p-3" aria-live="polite">

@@ -21,6 +21,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    serverMailHostname: {
+        type: String,
+        default: '',
+    },
 });
 
 const emit = defineEmits(['close']);
@@ -32,11 +36,31 @@ const challengeError = ref('');
 
 const form = useForm({
     domain: '',
+    mail_subdomain: 'mail',
+    use_shared_mail_host: false,
     admin_override: false,
     verify_dns_txt: false,
     default_quota_mb: 1024,
     max_accounts: 50,
     outbound_hourly_limit: 200,
+});
+
+const canUseSharedHost = computed(() => props.canAdminOverride && Boolean(props.serverMailHostname));
+
+const cleanDomain = computed(() => form.domain.trim().toLowerCase());
+
+const cleanSubdomain = computed(() =>
+    form.mail_subdomain.trim().toLowerCase().replace(/^\.+|\.+$/g, ''),
+);
+
+const resolvedMailHost = computed(() => {
+    if (form.use_shared_mail_host && props.serverMailHostname) {
+        return props.serverMailHostname;
+    }
+
+    const base = cleanDomain.value || 'example.org';
+
+    return cleanSubdomain.value ? `${cleanSubdomain.value}.${base}` : base;
 });
 
 const webDomainOptions = computed(() => [
@@ -53,6 +77,8 @@ watch(() => props.show, (visible) => {
         }
         form.reset();
         form.clearErrors();
+        form.mail_subdomain = 'mail';
+        form.use_shared_mail_host = false;
         form.admin_override = mode.value === 'admin_override';
         form.verify_dns_txt = mode.value === 'dns_txt';
         form.domain = mode.value === 'webserver' && props.availableWebDomains.length === 1
@@ -82,7 +108,7 @@ watch(() => form.domain, (newVal) => {
 const generateChallenge = async () => {
     const trimmed = form.domain.trim();
     if (!trimmed) {
-        challengeError.value = 'Enter a domain name first.';
+        challengeError.value = 'Enter an email domain name first.';
         return;
     }
 
@@ -177,82 +203,165 @@ const handleClose = () => {
 
             <UiAlert v-if="mode === 'admin_override'" variant="warning">
                 <p class="text-xs">
-                    <strong>External-web domain notice:</strong> Domains enabled via Admin Override without a local web vhost use the server's fallback TLS certificate until a dedicated mail certificate is configured.
+                    External-web domains use the server's fallback TLS certificate until a dedicated mail certificate is configured.
                 </p>
             </UiAlert>
 
             <UiAlert v-if="mode === 'dns_txt'" variant="info">
                 <p class="text-xs">
-                    Prove ownership of an external domain by publishing a DNS TXT record. Once verified, you can request a dedicated HTTP-01 ACME TLS certificate for
-                    <code class="font-mono">mail.{{ form.domain || 'yourdomain.com' }}</code>.
+                    Enter your base domain (e.g. <code class="font-mono">example.org</code>) and optional mail subdomain.
                 </p>
             </UiAlert>
 
-            <div v-if="mode === 'webserver'">
-                <UiSelect
-                    id="enable-mail-domain-select"
-                    v-model="form.domain"
-                    label="Hosted Domain"
-                    :options="webDomainOptions"
-                    :error="form.errors.domain"
-                    :aria-describedby="form.errors.domain ? 'enable-mail-domain-error' : undefined"
-                    required
-                />
-            </div>
+            <!-- Mail Host Mode (Admin-only Shared Host toggle) + Single-line Domain Input -->
+            <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                        :for="mode === 'webserver' ? 'enable-mail-domain-select' : (mode === 'dns_txt' ? 'enable-mail-dns-txt-input' : 'enable-mail-domain-input')"
+                        class="text-xs font-medium text-theme-text-secondary"
+                    >
+                        {{ form.use_shared_mail_host ? 'Email Domain' : 'Mail Subdomain & Email Domain' }}
+                    </label>
+                    <div v-if="canUseSharedHost" class="flex items-center gap-1">
+                        <button
+                            type="button"
+                            class="px-2 py-0.5 text-[11px] font-medium rounded-theme-sm transition-colors cursor-pointer"
+                            :class="!form.use_shared_mail_host
+                                ? 'bg-theme-accent text-theme-text-on-accent'
+                                : 'bg-theme-bg-surface text-theme-text-secondary hover:text-theme-text-primary'"
+                            @click="form.use_shared_mail_host = false"
+                        >
+                            Custom Subdomain
+                        </button>
+                        <button
+                            type="button"
+                            class="px-2 py-0.5 text-[11px] font-medium rounded-theme-sm transition-colors cursor-pointer"
+                            :class="form.use_shared_mail_host
+                                ? 'bg-theme-accent text-theme-text-on-accent'
+                                : 'bg-theme-bg-surface text-theme-text-secondary hover:text-theme-text-primary'"
+                            @click="form.use_shared_mail_host = true"
+                        >
+                            Server Shared Host
+                        </button>
+                    </div>
+                </div>
 
-            <div v-else-if="mode === 'dns_txt'" class="space-y-3">
-                <div class="flex flex-col sm:flex-row sm:items-end gap-2">
-                    <div class="flex-1">
-                        <UiInput
-                            id="enable-mail-dns-txt-input"
+                <!-- Hosted Web Domain mode -->
+                <div v-if="mode === 'webserver'" class="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div
+                        v-if="!form.use_shared_mail_host"
+                        class="flex items-stretch rounded-theme-md border border-theme-border bg-theme-bg-base overflow-hidden focus-within:border-theme-accent shrink-0"
+                    >
+                        <input
+                            id="enable-mail-subdomain-input"
+                            v-model="form.mail_subdomain"
+                            type="text"
+                            maxlength="63"
+                            placeholder="mail"
+                            aria-label="Mail subdomain"
+                            class="w-24 px-2.5 py-2 text-xs font-mono bg-transparent text-theme-text-primary focus:outline-none"
+                        />
+                        <span class="inline-flex items-center px-2 py-2 text-xs font-mono text-theme-text-muted bg-theme-bg-surface border-l border-theme-border-subtle">
+                            .
+                        </span>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <UiSelect
+                            id="enable-mail-domain-select"
                             v-model="form.domain"
-                            label="Domain Name"
-                            placeholder="example.org"
-                            :error="form.errors.domain || challengeError"
-                            :aria-describedby="(form.errors.domain || challengeError) ? 'enable-mail-domain-error' : undefined"
+                            :options="webDomainOptions"
+                            :error="form.errors.domain"
                             required
                         />
                     </div>
+                </div>
+
+                <!-- Standalone DNS TXT or Admin Override mode: single-line bar -->
+                <div v-else class="flex flex-col sm:flex-row sm:items-stretch gap-2">
+                    <div class="flex flex-1 min-w-0 items-stretch rounded-theme-md border border-theme-border bg-theme-bg-base overflow-hidden focus-within:border-theme-accent">
+                        <template v-if="!form.use_shared_mail_host">
+                            <input
+                                id="enable-mail-subdomain-input"
+                                v-model="form.mail_subdomain"
+                                type="text"
+                                maxlength="63"
+                                placeholder="mail"
+                                aria-label="Mail subdomain"
+                                class="w-20 sm:w-24 px-2.5 py-2 text-xs font-mono bg-transparent text-theme-text-primary focus:outline-none shrink-0"
+                            />
+                            <span class="inline-flex items-center px-2 py-2 text-xs font-mono text-theme-text-muted bg-theme-bg-surface border-x border-theme-border-subtle shrink-0">
+                                .
+                            </span>
+                        </template>
+                        <input
+                            :id="mode === 'dns_txt' ? 'enable-mail-dns-txt-input' : 'enable-mail-domain-input'"
+                            v-model="form.domain"
+                            type="text"
+                            maxlength="255"
+                            placeholder="example.org"
+                            aria-label="Email domain"
+                            required
+                            class="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-transparent text-theme-text-primary focus:outline-none"
+                        />
+                    </div>
                     <UiButton
+                        v-if="mode === 'dns_txt'"
                         type="button"
                         variant="secondary"
+                        class="shrink-0"
                         :loading="loadingChallenge"
                         :disabled="!form.domain.trim() || form.processing"
                         @click="generateChallenge"
                     >
-                        Generate TXT Token
+                        Generate TXT
                     </UiButton>
                 </div>
 
-                <div
-                    v-if="challenge"
-                    class="space-y-3 rounded-theme-md border border-theme-border-subtle bg-theme-bg-surface/40 p-3"
-                    aria-live="polite"
-                >
-                    <p class="text-xs text-theme-text-secondary">
-                        Add this <strong>TXT</strong> record at your DNS provider, then click <strong>Verify DNS TXT</strong>:
-                    </p>
-                    <CopyableCodeBlock
-                        label="TXT Record Host"
-                        :value="challenge.record_name"
-                    />
-                    <CopyableCodeBlock
-                        label="TXT Record Value"
-                        :value="challenge.value"
-                    />
+                <p v-if="form.errors.domain || challengeError" class="text-xs text-theme-danger">
+                    {{ form.errors.domain || challengeError }}
+                </p>
+                <p v-if="form.errors.mail_subdomain" class="text-xs text-theme-danger">
+                    {{ form.errors.mail_subdomain }}
+                </p>
+                <p v-if="form.errors.use_shared_mail_host" class="text-xs text-theme-danger">
+                    {{ form.errors.use_shared_mail_host }}
+                </p>
+
+                <!-- Live Preview directly below inputs -->
+                <div class="rounded-theme-md border border-theme-border-subtle bg-theme-bg-surface/30 px-3 py-2 text-[11px] text-theme-text-secondary space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">Email addresses:</span>
+                        <code class="font-mono text-theme-text-primary">user@{{ cleanDomain || 'example.org' }}</code>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">Mail host (MX / IMAP / SMTP):</span>
+                        <code class="font-mono text-theme-text-primary">{{ resolvedMailHost }}</code>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-theme-text-muted">TLS certificate:</span>
+                        <span v-if="form.use_shared_mail_host" class="font-mono text-theme-text-primary">
+                            Shared ({{ serverMailHostname }})
+                        </span>
+                        <code v-else class="font-mono text-theme-text-primary">{{ resolvedMailHost }}</code>
+                    </div>
                 </div>
             </div>
 
-            <div v-else>
-                <UiInput
-                    id="enable-mail-domain-input"
-                    v-model="form.domain"
-                    label="Domain Name"
-                    placeholder="example.org"
-                    hint="Enter a valid FQDN. Reserved and public-suffix domains (e.g., gmail.com) are blocked."
-                    :error="form.errors.domain"
-                    :aria-describedby="form.errors.domain ? 'enable-mail-domain-error' : undefined"
-                    required
+            <div
+                v-if="mode === 'dns_txt' && challenge"
+                class="space-y-3 rounded-theme-md border border-theme-border-subtle bg-theme-bg-surface/40 p-3"
+                aria-live="polite"
+            >
+                <p class="text-xs text-theme-text-secondary">
+                    Add this <strong>TXT</strong> record at your DNS provider, then click <strong>Verify DNS TXT</strong>:
+                </p>
+                <CopyableCodeBlock
+                    label="TXT Record Host"
+                    :value="challenge.record_name"
+                />
+                <CopyableCodeBlock
+                    label="TXT Record Value"
+                    :value="challenge.value"
                 />
             </div>
 

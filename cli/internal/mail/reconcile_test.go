@@ -247,3 +247,40 @@ func TestReconcileEmitsDkimDriftWarnings(t *testing.T) {
 		t.Fatalf("expected 2 DKIM warnings (drift + missing), got %+v", res.Warnings)
 	}
 }
+
+func TestMariaDBStateReaderFilterMode(t *testing.T) {
+	cases := []struct {
+		name     string
+		marker   string // empty means file does not exist
+		expected string
+	}{
+		{name: "missing defaults to light", marker: "", expected: "light"},
+		{name: "light marker", marker: "light\n", expected: "light"},
+		{name: "full marker", marker: "full\n", expected: "full"},
+		{name: "full+clamav marker", marker: "full+clamav\n", expected: "full"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.marker != "" {
+				markerPath := filepath.Join(root, "etc", "rspamd", "local.d", "lc_filter_mode")
+				if err := WriteFileAtomic(markerPath, []byte(tc.marker), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			reader := MariaDBStateReader{
+				RootDir: root,
+				Runner:  &mockReconcileRunner{},
+			}
+			state, err := reader.ReadState(context.Background())
+			if err != nil {
+				t.Fatalf("ReadState failed: %v", err)
+			}
+			if state.FilterMode != tc.expected {
+				t.Fatalf("expected FilterMode=%q, got %q", tc.expected, state.FilterMode)
+			}
+		})
+	}
+}

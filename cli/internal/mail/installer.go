@@ -148,6 +148,35 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 		}
 	}
 
+	// Ensure runtime service users/groups own their 0640/0750 paths.
+	dovecotSQLRel := "etc/dovecot/dovecot-sql.conf.ext"
+	if caps.DovecotSeries == Dovecot24 {
+		dovecotSQLRel = "etc/dovecot/conf.d/auth-sql.conf.ext"
+	}
+	ownerships := []struct {
+		owner     string
+		relPath   string
+		recursive bool
+	}{
+		{owner: "vmail:vmail", relPath: "var/vmail", recursive: true},
+		{owner: "root:postfix", relPath: "etc/postfix/sql", recursive: true},
+		{owner: "root:dovecot", relPath: dovecotSQLRel, recursive: false},
+		{owner: tplData.RspamdUser + ":" + tplData.RspamdUser, relPath: "var/lib/rspamd/dkim", recursive: true},
+		{owner: "root:" + tplData.RspamdUser, relPath: "etc/lc-rspamd-redis/redis.conf", recursive: false},
+	}
+	for _, o := range ownerships {
+		target := filepath.Join(rootDir, filepath.FromSlash(o.relPath))
+		var args []string
+		if o.recursive {
+			args = []string{"-R", o.owner, target}
+		} else {
+			args = []string{o.owner, target}
+		}
+		if _, err := runner.Run(ctx, "chown", args...); err != nil {
+			return InstallResult{}, fmt.Errorf("chown %s %s: %w", o.owner, o.relPath, err)
+		}
+	}
+
 	sniMapPath := filepath.Join(rootDir, "etc", "postfix", "vmail_ssl.map")
 	if _, err := os.Stat(sniMapPath); os.IsNotExist(err) {
 		if err := WriteFileAtomic(sniMapPath, []byte("# Managed by LiteControl lc-mail\n"), 0o644); err != nil {
@@ -229,7 +258,7 @@ func installMailPackages(ctx context.Context, osInfo OSInfo, rootDir string, run
 		if err := os.MkdirAll(keyringDir, 0o755); err != nil {
 			return fmt.Errorf("mkdir apt keyrings: %w", err)
 		}
-		if _, err := runner.Run(ctx, "sh", "-c", "wget -O- https://rspamd.com/apt-stable/gpg.key | gpg --dearmor -o /etc/apt/keyrings/rspamd.gpg"); err != nil {
+		if _, err := runner.Run(ctx, "sh", "-c", "wget -qO- https://rspamd.com/apt-stable/gpg.key | gpg --batch --yes --dearmor -o /etc/apt/keyrings/rspamd.gpg"); err != nil {
 			return fmt.Errorf("install rspamd apt gpg key: %w", err)
 		}
 		codename := osInfo.Codename
@@ -318,6 +347,10 @@ var mailReadonlyViews = []string{
 	"v_postfix_sender_mailboxes",
 	"v_postfix_sender_aliases",
 	"v_dovecot_users",
+	"mail_domains",
+	"mail_accounts",
+	"mail_aliases",
+	"mail_dkim_keys",
 }
 
 func ensureReadonlyDBUser(ctx context.Context, runner CommandRunner, dbHost, dbName, dbUser, dbPassword string) error {
@@ -332,16 +365,25 @@ func ensureReadonlyDBUser(ctx context.Context, runner CommandRunner, dbHost, dbN
 		return fmt.Errorf("neither mariadb nor mysql client found in PATH")
 	}
 
+	hosts := []string{dbHost}
+	if dbHost == "127.0.0.1" {
+		hosts = append(hosts, "localhost")
+	} else if dbHost == "localhost" {
+		hosts = append(hosts, "127.0.0.1")
+	}
+
 	escUser := escapeSQLString(dbUser)
-	escHost := escapeSQLString(dbHost)
 	escPass := escapeSQLString(dbPassword)
 	escDB := strings.ReplaceAll(dbName, "`", "``")
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
-	fmt.Fprintf(&b, "ALTER USER '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
-	for _, view := range mailReadonlyViews {
-		fmt.Fprintf(&b, "GRANT SELECT ON `%s`.`%s` TO '%s'@'%s'; ", escDB, view, escUser, escHost)
+	for _, h := range hosts {
+		escHost := escapeSQLString(h)
+		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
+		fmt.Fprintf(&b, "ALTER USER '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
+		for _, view := range mailReadonlyViews {
+			fmt.Fprintf(&b, "GRANT SELECT ON `%s`.`%s` TO '%s'@'%s'; ", escDB, view, escUser, escHost)
+		}
 	}
 	b.WriteString("FLUSH PRIVILEGES;")
 

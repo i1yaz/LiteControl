@@ -219,6 +219,31 @@ mail_uid = 5000
 mail_gid = 5000
 mail_privileged_group = vmail
 
+namespace inbox {
+  inbox = yes
+
+  mailbox Drafts {
+    auto = subscribe
+    special_use = \Drafts
+  }
+  mailbox Junk {
+    auto = subscribe
+    special_use = \Junk
+  }
+  mailbox Sent {
+    auto = subscribe
+    special_use = \Sent
+  }
+  mailbox Trash {
+    auto = subscribe
+    special_use = \Trash
+  }
+  mailbox Archive {
+    auto = subscribe
+    special_use = \Archive
+  }
+}
+
 passdb {
   driver = sql
   args = /etc/dovecot/dovecot-sql.conf.ext
@@ -311,6 +336,31 @@ mail_driver = maildir
 mail_path = /var/vmail/%{user | domain}/%{user | username}/Maildir
 mail_uid = 5000
 mail_gid = 5000
+
+namespace inbox {
+  inbox = yes
+
+  mailbox Drafts {
+    auto = subscribe
+    special_use = \Drafts
+  }
+  mailbox Junk {
+    auto = subscribe
+    special_use = \Junk
+  }
+  mailbox Sent {
+    auto = subscribe
+    special_use = \Sent
+  }
+  mailbox Trash {
+    auto = subscribe
+    special_use = \Trash
+  }
+  mailbox Archive {
+    auto = subscribe
+    special_use = \Archive
+  }
+}
 
 quota_status_success = DUNNO
 quota_status_nouser = DUNNO

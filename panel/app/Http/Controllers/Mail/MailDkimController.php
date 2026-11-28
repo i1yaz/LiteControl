@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Mail;
 
 use App\Domains\Mail\Actions\GenerateDkimKeyAction;
+use App\Domains\Mail\Actions\VerifyDkimDnsAction;
+use App\Domains\Mail\Actions\VerifyMailDnsRecordsAction;
 use App\Domains\Mail\Models\MailDkimKey;
 use App\Domains\Mail\Models\MailDomain;
 use App\Domains\Mail\Queries\RequiredMailDnsRecordsQuery;
 use App\Domains\Mail\ValueObjects\DkimSelector;
+use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use App\Domains\Shared\Exceptions\LcCliException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Mail\GenerateDkimKeyRequest;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -72,6 +77,7 @@ class MailDkimController extends Controller
             $activeKey = $keysCollection->firstWhere('status', 'active');
             $rawRecords = $dnsRecordsQuery->execute(
                 mailDomain: $selectedDomainModel,
+                serverIpv4: $this->resolveServerIpv4($request),
                 activeDkimKey: $activeKey,
             );
 
@@ -143,5 +149,73 @@ class MailDkimController extends Controller
         }
 
         return back()->with('success', "DKIM key '{$selector->value}' ({$algorithm}) generated for {$mailDomain->domain}.");
+    }
+
+    public function verify(
+        Request $request,
+        MailDkimKey $mailDkimKey,
+        VerifyDkimDnsAction $action,
+    ): RedirectResponse {
+        $mailDkimKey->loadMissing('mailDomain');
+        Gate::authorize('update', $mailDkimKey->mailDomain);
+
+        $result = $action->execute($request->user(), $mailDkimKey);
+
+        return back()->with(
+            $result['verified'] ? 'success' : 'error',
+            $result['message'],
+        );
+    }
+
+    public function verifyDns(
+        Request $request,
+        MailDomain $mailDomain,
+        VerifyMailDnsRecordsAction $action,
+    ): JsonResponse {
+        Gate::authorize('update', $mailDomain);
+
+        $result = $action->execute(
+            actor: $request->user(),
+            mailDomain: $mailDomain,
+            serverIpv4: $this->resolveServerIpv4($request),
+        );
+
+        return response()->json($result);
+    }
+
+    private function resolveServerIpv4(Request $request): ?string
+    {
+        $serverAddr = trim((string) $request->server('SERVER_ADDR', ''));
+
+        if ($this->isPublicIpv4($serverAddr)) {
+            return $serverAddr;
+        }
+
+        $cached = Cache::get('panel.server_ip');
+        if (is_string($cached) && $this->isPublicIpv4(trim($cached))) {
+            return trim($cached);
+        }
+
+        try {
+            $stats = app(ServerDriverInterface::class)->getStats();
+            $resolved = trim((string) ($stats['server_ip'] ?? ''));
+
+            if ($this->isPublicIpv4($resolved)) {
+                Cache::put('panel.server_ip', $resolved, now()->addMinutes(10));
+
+                return $resolved;
+            }
+        } catch (\Throwable) {
+            // Fall through to null so RequiredMailDnsRecordsQuery uses <SERVER_IPV4>.
+        }
+
+        return null;
+    }
+
+    private function isPublicIpv4(string $ip): bool
+    {
+        return $ip !== ''
+            && $ip !== '127.0.0.1'
+            && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
     }
 }
