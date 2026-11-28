@@ -9,6 +9,7 @@ export const WEBSITE_MANAGE_TABS = [
     { id: 'logs',     label: 'Logs',     icon: 'FileText' },
     { id: 'config',   label: 'Config',   icon: 'SlidersHorizontal' },
     { id: 'ssl',      label: 'SSL',      icon: 'Lock' },
+    { id: 'waf',      label: 'WAF',      icon: 'ShieldCheck', route: (domain) => `/domains/${domain.id}/waf` },
     { id: 'files',    label: 'Files',    icon: 'Folder' },
     { id: 'deployment', label: 'Deployment', icon: 'Rocket', route: (domain) => `/domains/${domain.id}/deploy` },
 ];

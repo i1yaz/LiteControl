@@ -851,6 +851,50 @@ class LcCliService
 
                 return ['status' => 'success', 'message' => "Mock operation 'pdns $sub' completed successfully.", 'data' => []];
 
+            case 'waf':
+                if ($sub === 'detect' || empty($sub)) {
+                    return [
+                        'status' => 'success',
+                        'message' => 'WAF engine detected.',
+                        'data' => [
+                            'engine' => 'openlitespeed',
+                            'engine_version' => '1.8.2',
+                            'waf_engine' => 'libmodsecurity3',
+                            'module_installed' => true,
+                            'crs_version' => '4.25.2',
+                            'os_family' => 'debian',
+                            'selinux_enforcing' => false,
+                            'capabilities' => [
+                                'supports_htaccess_override' => false,
+                                'supports_json_audit_log' => false,
+                                'supports_concurrent_audit_log' => true,
+                                'supports_captcha_action' => false,
+                            ],
+                        ],
+                    ];
+                }
+
+                if ($sub === 'logs') {
+                    return [
+                        'status' => 'success',
+                        'message' => 'WAF audit hits retrieved.',
+                        'data' => [
+                            'hits' => [],
+                            'count' => 0,
+                        ],
+                    ];
+                }
+
+                if (in_array($sub, ['apply-global', 'apply-domain', 'validate', 'remove-domain', 'install-verify'], true)) {
+                    return [
+                        'status' => 'success',
+                        'message' => "WAF {$sub} completed.",
+                        'data' => ['validated' => true],
+                    ];
+                }
+
+                return ['status' => 'success', 'message' => "Mock operation 'waf $sub' completed successfully.", 'data' => []];
+
             default:
                 return [
                     'status' => 'success',
