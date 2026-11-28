@@ -1,6 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue';
-import { Head, Link, usePage } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import UiPageHeader from '@shared/Ui/UiPageHeader.vue';
 import UiCard from '@shared/Ui/UiCard.vue';
 import UiButton from '@shared/Ui/UiButton.vue';
@@ -44,6 +44,103 @@ const flashError = computed(() => page.props.flash?.error || '');
 
 const showGenerateModal = ref(false);
 const dkimDisplayMode = ref('single');
+const verifyingKeyId = ref(null);
+const verifyingAllDns = ref(false);
+const dnsCheckError = ref('');
+const dnsCheckSummary = ref(null);
+const dnsCheckResults = ref({});
+
+watch(() => props.selected_domain?.id, () => {
+    dnsCheckResults.value = {};
+    dnsCheckSummary.value = null;
+    dnsCheckError.value = '';
+});
+
+const dnsRecordKey = (record) => `${record.purpose}|${String(record.type || '').toUpperCase()}|${record.host}`;
+
+const verifyAllDnsRecords = async () => {
+    if (verifyingAllDns.value || !props.selected_domain?.id) {
+        return;
+    }
+
+    verifyingAllDns.value = true;
+    dnsCheckError.value = '';
+
+    try {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        const response = await fetch(`/email/dkim/domains/${props.selected_domain.id}/verify-dns`, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+            },
+            body: JSON.stringify({}),
+        });
+
+        const payload = await response.json();
+
+        if (!response.ok) {
+            dnsCheckError.value = payload?.message || 'Unable to verify DNS records right now.';
+            return;
+        }
+
+        const mapped = {};
+        for (const item of payload.records || []) {
+            mapped[item.key] = item;
+        }
+        dnsCheckResults.value = mapped;
+        dnsCheckSummary.value = {
+            verified: payload.verified_count ?? 0,
+            total: payload.total_count ?? 0,
+        };
+
+        router.reload({ only: ['dkim_keys'], preserveScroll: true });
+    } catch {
+        dnsCheckError.value = 'Network error while verifying DNS records.';
+    } finally {
+        verifyingAllDns.value = false;
+    }
+};
+
+const dnsStatusBadgeVariant = (status) => {
+    if (status === 'verified') {
+        return 'success';
+    }
+    if (status === 'mismatch') {
+        return 'warning';
+    }
+    return 'danger';
+};
+
+const dnsStatusLabel = (status) => {
+    if (status === 'verified') {
+        return 'Verified';
+    }
+    if (status === 'mismatch') {
+        return 'Mismatch';
+    }
+    return 'Missing';
+};
+
+const verifyDkimKey = (key) => {
+    if (verifyingKeyId.value !== null) {
+        return;
+    }
+
+    verifyingKeyId.value = key.id;
+    router.post(
+        `/email/dkim/${key.id}/verify`,
+        {},
+        {
+            preserveScroll: true,
+            onFinish: () => {
+                verifyingKeyId.value = null;
+            },
+        },
+    );
+};
 
 const selectedDomainName = computed(() => props.selected_domain?.domain || '');
 
@@ -214,6 +311,7 @@ const isDkimRecord = (record) =>
                                 <th class="py-3 px-4 font-semibold">DNS Verification</th>
                                 <th class="py-3 px-4 font-semibold">Created</th>
                                 <th class="py-3 px-4 font-semibold">Rotated</th>
+                                <th class="py-3 px-4 font-semibold text-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-theme-border-subtle">
@@ -234,9 +332,12 @@ const isDkimRecord = (record) =>
                                     <StatusBadge :status="key.status" />
                                 </td>
                                 <td class="py-3 px-4 text-xs text-theme-text-secondary">
-                                    <span v-if="key.dns_verified_at">
-                                        {{ formatTimestamp(key.dns_verified_at) }}
-                                    </span>
+                                    <div v-if="key.dns_verified_at" class="flex flex-wrap items-center gap-1.5">
+                                        <UiBadge variant="success">
+                                            Verified
+                                        </UiBadge>
+                                        <span>{{ formatTimestamp(key.dns_verified_at) }}</span>
+                                    </div>
                                     <UiBadge v-else variant="warning">
                                         Unverified
                                     </UiBadge>
@@ -247,6 +348,17 @@ const isDkimRecord = (record) =>
                                 <td class="py-3 px-4 text-xs text-theme-text-secondary">
                                     {{ formatTimestamp(key.rotated_at) }}
                                 </td>
+                                <td class="py-3 px-4 text-right">
+                                    <UiButton
+                                        size="sm"
+                                        variant="secondary"
+                                        :loading="verifyingKeyId === key.id"
+                                        :disabled="verifyingKeyId !== null"
+                                        @click="verifyDkimKey(key)"
+                                    >
+                                        {{ key.dns_verified_at ? 'Re-verify' : 'Verify DNS' }}
+                                    </UiButton>
+                                </td>
                             </tr>
                         </tbody>
                     </table>
@@ -256,16 +368,37 @@ const isDkimRecord = (record) =>
             <UiCard>
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-theme-border-subtle">
                     <div>
-                        <h2 class="text-sm font-semibold text-theme-text-primary">
-                            Required DNS Records
-                        </h2>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h2 class="text-sm font-semibold text-theme-text-primary">
+                                Required DNS Records
+                            </h2>
+                            <UiBadge
+                                v-if="dnsCheckSummary"
+                                :variant="dnsCheckSummary.verified === dnsCheckSummary.total ? 'success' : 'warning'"
+                            >
+                                {{ dnsCheckSummary.verified }} / {{ dnsCheckSummary.total }} Verified
+                            </UiBadge>
+                        </div>
                         <p class="text-xs text-theme-text-muted mt-0.5">
                             Publish these records in DNS for
                             <span class="font-mono text-theme-text-secondary">{{ selected_domain?.domain }}</span>
                             (A/AAAA, MX, SPF, DKIM, DMARC, Autoconfig/Autodiscover, MTA-STS, and TLS-RPT).
                         </p>
                     </div>
+                    <UiButton
+                        size="sm"
+                        variant="secondary"
+                        :loading="verifyingAllDns"
+                        :disabled="!selected_domain || dns_records.length === 0"
+                        @click="verifyAllDnsRecords"
+                    >
+                        Verify All DNS Records
+                    </UiButton>
                 </div>
+
+                <UiAlert v-if="dnsCheckError" variant="danger" class="mt-4">
+                    {{ dnsCheckError }}
+                </UiAlert>
 
                 <div class="divide-y divide-theme-border-subtle">
                     <div
@@ -281,6 +414,12 @@ const isDkimRecord = (record) =>
                                 <span class="text-xs font-semibold text-theme-text-primary">
                                     {{ record.purpose }}
                                 </span>
+                                <UiBadge
+                                    v-if="dnsCheckResults[dnsRecordKey(record)]"
+                                    :variant="dnsStatusBadgeVariant(dnsCheckResults[dnsRecordKey(record)].status)"
+                                >
+                                    {{ dnsStatusLabel(dnsCheckResults[dnsRecordKey(record)].status) }}
+                                </UiBadge>
                                 <UiBadge v-if="record.priority !== null && record.priority !== undefined" variant="neutral">
                                     Priority {{ record.priority }}
                                 </UiBadge>
@@ -337,6 +476,14 @@ const isDkimRecord = (record) =>
                             :value="record.value"
                             :label="`${record.purpose} Value`"
                         />
+
+                        <div
+                            v-if="dnsCheckResults[dnsRecordKey(record)]?.status === 'mismatch' && dnsCheckResults[dnsRecordKey(record)]?.found?.length"
+                            class="text-[11px] text-theme-warning bg-theme-bg-surface/40 border border-theme-border-subtle rounded-theme-sm px-2.5 py-1.5 break-all"
+                        >
+                            <span class="font-medium">Found in DNS:</span>
+                            <code class="ml-1 font-mono">{{ dnsCheckResults[dnsRecordKey(record)].found.join(', ') }}</code>
+                        </div>
                     </div>
                 </div>
             </UiCard>

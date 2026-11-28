@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Mail\Actions;
 
 use App\Domains\Identity\Models\User;
-use App\Domains\Mail\Contracts\DnsTxtResolverInterface;
+use App\Domains\Mail\Contracts\DnsResolverInterface;
 use App\Domains\Mail\Infrastructure\CliMailServerAdapter;
 use App\Domains\Mail\Jobs\ReconcileMailServerJob;
 use App\Domains\Mail\Models\MailDomain;
@@ -60,7 +60,7 @@ final class EnableMailDomainAction
     public function __construct(
         private readonly DomainOwnershipCheckerInterface $ownershipChecker,
         private readonly AuditLoggerInterface $auditLogger,
-        private readonly DnsTxtResolverInterface $dnsTxtResolver,
+        private readonly DnsResolverInterface $dnsResolver,
     ) {}
 
     public function execute(
@@ -104,7 +104,7 @@ final class EnableMailDomainAction
                 (string) config('app.key'),
             );
             $recordName = DnsTxtVerificationToken::recordName($domain->value);
-            $txtRecords = $this->dnsTxtResolver->resolveTxtRecords($recordName);
+            $txtRecords = $this->dnsResolver->resolveRecords($recordName, 'TXT');
 
             $verified = false;
             foreach ($txtRecords as $candidate) {

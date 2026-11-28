@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Domains\Identity\Models\User;
-use App\Domains\Mail\Contracts\DnsTxtResolverInterface;
+use App\Domains\Mail\Contracts\DnsResolverInterface;
 use App\Domains\Mail\Contracts\MailServerDriverInterface;
 use App\Domains\Mail\Jobs\PurgeMailDomainJob;
 use App\Domains\Mail\Jobs\ReconcileMailServerJob;
@@ -235,9 +235,9 @@ it('generates a deterministic DNS TXT verification challenge for a valid domain'
 it('fails with actionable error when DNS TXT verification record is missing', function () {
     $tenant = User::factory()->create(['username' => 'txtuser2', 'role' => 'user']);
 
-    $this->app->bind(DnsTxtResolverInterface::class, fn () => new class implements DnsTxtResolverInterface
+    $this->app->bind(DnsResolverInterface::class, fn () => new class implements DnsResolverInterface
     {
-        public function resolveTxtRecords(string $recordName): array
+        public function resolveRecords(string $hostname, string $type): array
         {
             return [];
         }
@@ -262,13 +262,13 @@ it('creates a standalone dns_txt mail domain when DNS TXT verification succeeds 
         (string) config('app.key'),
     );
 
-    $this->app->bind(DnsTxtResolverInterface::class, fn () => new class($expectedToken->value) implements DnsTxtResolverInterface
+    $this->app->bind(DnsResolverInterface::class, fn () => new class($expectedToken->value) implements DnsResolverInterface
     {
         public function __construct(private readonly string $token) {}
 
-        public function resolveTxtRecords(string $recordName): array
+        public function resolveRecords(string $hostname, string $type): array
         {
-            return $recordName === '_lc-mail-verify.verified-mail.org' ? [$this->token] : [];
+            return $type === 'TXT' && $hostname === '_lc-mail-verify.verified-mail.org' ? [$this->token] : [];
         }
     });
 

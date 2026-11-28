@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\Domains\Identity\Models\User;
 use App\Domains\Mail\Actions\EnableMailDomainAction;
 use App\Domains\Mail\Actions\IssueStandaloneMailTlsAction;
-use App\Domains\Mail\Contracts\DnsTxtResolverInterface;
+use App\Domains\Mail\Contracts\DnsResolverInterface;
 use App\Domains\Mail\Contracts\MailServerDriverInterface;
 use App\Domains\Mail\Jobs\ReconcileMailServerJob;
 use App\Domains\Mail\Listeners\SyncMailSniOnSslIssuedListener;
@@ -39,12 +39,12 @@ it('allows a tenant without a hosted website to verify domain ownership via DNS 
         (string) config('app.key'),
     );
 
-    $resolver = Mockery::mock(DnsTxtResolverInterface::class);
-    $resolver->shouldReceive('resolveTxtRecords')
+    $resolver = Mockery::mock(DnsResolverInterface::class);
+    $resolver->shouldReceive('resolveRecords')
         ->once()
-        ->with('_lc-mail-verify.standalone-mail.acme-tenant.net')
+        ->with('_lc-mail-verify.standalone-mail.acme-tenant.net', 'TXT')
         ->andReturn(['v=spf1 ~all', $expectedToken->value]);
-    $this->app->instance(DnsTxtResolverInterface::class, $resolver);
+    $this->app->instance(DnsResolverInterface::class, $resolver);
 
     $mailDomain = app(EnableMailDomainAction::class)->execute(
         actor: $tenant,
@@ -69,12 +69,12 @@ it('rejects DNS TXT verification when the expected TXT record is missing or mism
     ]);
     $domain = 'unverified-mail.acme-tenant.net';
 
-    $resolver = Mockery::mock(DnsTxtResolverInterface::class);
-    $resolver->shouldReceive('resolveTxtRecords')
+    $resolver = Mockery::mock(DnsResolverInterface::class);
+    $resolver->shouldReceive('resolveRecords')
         ->once()
-        ->with('_lc-mail-verify.unverified-mail.acme-tenant.net')
+        ->with('_lc-mail-verify.unverified-mail.acme-tenant.net', 'TXT')
         ->andReturn(['lc-mail-verify=00000000000000000000000000000000']);
-    $this->app->instance(DnsTxtResolverInterface::class, $resolver);
+    $this->app->instance(DnsResolverInterface::class, $resolver);
 
     expect(fn () => app(EnableMailDomainAction::class)->execute(
         actor: $tenant,
@@ -174,12 +174,12 @@ it('serves DNS TXT verification challenge and enables standalone domain via HTTP
 
     $tokenValue = $challengeResponse->json('value');
 
-    $resolver = Mockery::mock(DnsTxtResolverInterface::class);
-    $resolver->shouldReceive('resolveTxtRecords')
+    $resolver = Mockery::mock(DnsResolverInterface::class);
+    $resolver->shouldReceive('resolveRecords')
         ->once()
-        ->with('_lc-mail-verify.'.$domain)
+        ->with('_lc-mail-verify.'.$domain, 'TXT')
         ->andReturn([$tokenValue]);
-    $this->app->instance(DnsTxtResolverInterface::class, $resolver);
+    $this->app->instance(DnsResolverInterface::class, $resolver);
 
     $this->actingAs($tenant)
         ->post(route('email.domains.store'), [
