@@ -58,14 +58,14 @@ EOF
   "IMAP": {
     "host": "127.0.0.1",
     "port": 993,
-    "type": "SSL",
+    "type": 1,
     "shortLogin": false,
     "verifySsl": false
   },
   "SMTP": {
     "host": "127.0.0.1",
     "port": 465,
-    "type": "SSL",
+    "type": 1,
     "shortLogin": false,
     "auth": true,
     "verifySsl": false
