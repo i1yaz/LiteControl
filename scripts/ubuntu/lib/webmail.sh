@@ -60,7 +60,11 @@ EOF
     "port": 993,
     "type": 1,
     "shortLogin": false,
-    "verifySsl": false
+    "ssl": {
+      "verify_peer": false,
+      "verify_peer_name": false,
+      "allow_self_signed": true
+    }
   },
   "SMTP": {
     "host": "127.0.0.1",
@@ -68,7 +72,11 @@ EOF
     "type": 1,
     "shortLogin": false,
     "auth": true,
-    "verifySsl": false
+    "ssl": {
+      "verify_peer": false,
+      "verify_peer_name": false,
+      "allow_self_signed": true
+    }
   },
   "Sieve": {
     "host": "127.0.0.1",
