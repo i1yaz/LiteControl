@@ -501,3 +501,208 @@ Message: Warning. Pattern match "union select" at ARGS:q. [id "942100"] [msg "SQ
 		t.Fatalf("unexpected filtered hits: %+v", filtered)
 	}
 }
+
+func TestOlsInstallOrVerify_RHELYumFallbackAndSemanageModify(t *testing.T) {
+	root, layout := setupTestEnv(t, "ID=almalinux\nVERSION_ID=\"8.10\"\nID_LIKE=\"rhel centos fedora\"\n", "user nobody\ngroup nobody\n", false)
+	modSoPath := filepath.Join(root, "usr", "local", "lsws", "modules", "mod_security.so")
+
+	seDir := filepath.Join(root, "sys", "fs", "selinux")
+	if err := os.MkdirAll(seDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seDir, "enforce"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{
+		binaries: map[string]bool{
+			"yum":      true,
+			"semanage": true,
+		},
+		onRun: func(name string, args []string) (string, error) {
+			if name == "yum" && strings.Contains(strings.Join(args, " "), "ols-modsecurity") {
+				_ = os.WriteFile(modSoPath, []byte("ELF"), 0o755)
+				return "Installed", nil
+			}
+			// Simulate existing fcontext rule so -a fails and adapter must fall back to -m
+			if name == "semanage" && len(args) >= 2 && args[0] == "fcontext" && args[1] == "-a" {
+				return "File context already defined", errors.New("exit status 1")
+			}
+			return "OK", nil
+		},
+	}
+
+	adapter := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: runner})
+	if err := adapter.InstallOrVerify(""); err != nil {
+		t.Fatalf("InstallOrVerify AlmaLinux yum fallback failed: %v", err)
+	}
+
+	if !runner.hasCall("yum install -y ols-modsecurity") {
+		t.Fatalf("expected yum install fallback; calls: %+v", runner.calls)
+	}
+	if runner.hasCall("dnf") {
+		t.Fatalf("unexpected dnf call when dnf is absent; calls: %+v", runner.calls)
+	}
+	if !runner.hasCall("semanage fcontext -m -t httpd_config_t") ||
+		!runner.hasCall("semanage fcontext -m -t httpd_log_t") ||
+		!runner.hasCall("semanage fcontext -m -t httpd_var_lib_t") ||
+		!runner.hasCall("restorecon -RF") {
+		t.Fatalf("expected semanage fcontext -m fallback + restorecon; calls: %+v", runner.calls)
+	}
+}
+
+func TestOlsInstallOrVerify_RHELSELinuxFailsFastWhenSemanageUnavailable(t *testing.T) {
+	root, layout := setupTestEnv(t, "ID=rhel\nVERSION_ID=\"9.3\"\n", "user nobody\ngroup nobody\n", true)
+
+	seDir := filepath.Join(root, "sys", "fs", "selinux")
+	if err := os.MkdirAll(seDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seDir, "enforce"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Neither semanage nor dnf/yum exists
+	runner := &fakeRunner{binaries: map[string]bool{}}
+	adapter := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: runner})
+	err := adapter.InstallOrVerify("")
+	if err == nil {
+		t.Fatal("expected fail-fast error when SELinux is Enforcing and semanage + dnf/yum are missing")
+	}
+	if !strings.Contains(err.Error(), "policycoreutils-python-utils") {
+		t.Fatalf("expected actionable error mentioning policycoreutils-python-utils, got: %v", err)
+	}
+}
+
+func TestOlsInstallOrVerify_RHELSkipsSELinuxWhenPermissive(t *testing.T) {
+	root, layout := setupTestEnv(t, "ID=rocky\nVERSION_ID=\"9.4\"\n", "user nobody\ngroup nobody\n", true)
+
+	seDir := filepath.Join(root, "sys", "fs", "selinux")
+	if err := os.MkdirAll(seDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seDir, "enforce"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{}
+	adapter := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: runner})
+	if err := adapter.InstallOrVerify(""); err != nil {
+		t.Fatalf("InstallOrVerify Rocky permissive failed: %v", err)
+	}
+	if runner.hasCall("semanage") || runner.hasCall("restorecon") {
+		t.Fatalf("expected SELinux commands to be skipped when permissive; calls: %+v", runner.calls)
+	}
+}
+
+func TestOlsRemoveDomainConfig_AndRollbackOnValidationFailure(t *testing.T) {
+	root, layout := setupTestEnv(t, "ID=ubuntu\nVERSION_ID=\"24.04\"\n", "user nobody\ngroup nogroup\n", true)
+	vhostDir := filepath.Join(root, "usr", "local", "lsws", "conf", "vhosts", "tenant.test")
+	if err := os.MkdirAll(vhostDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vhconfPath := filepath.Join(vhostDir, "vhconf.conf")
+	initialVh := "docRoot $VH_ROOT/public_html\n\nmodule mod_security {\n  ls_enabled              1\n  modsecurity             on\n  modsecurity_rules_file  /etc/litecontrol/waf/domains/tenant.test/vhost-waf.conf\n}\n"
+	if err := os.WriteFile(vhconfPath, []byte(initialVh), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Rollback when openlitespeed -t fails during removal
+	failRunner := &fakeRunner{
+		onRun: func(name string, args []string) (string, error) {
+			if strings.HasSuffix(name, "openlitespeed") && len(args) > 0 && args[0] == "-t" {
+				return "syntax error", errors.New("exit status 1")
+			}
+			return "OK", nil
+		},
+	}
+	adapterFail := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: failRunner})
+	if err := adapterFail.RemoveDomainConfig("tenant.test"); err == nil {
+		t.Fatal("expected RemoveDomainConfig to fail and roll back when validation fails")
+	}
+	afterRollback, _ := os.ReadFile(vhconfPath)
+	if !strings.Contains(string(afterRollback), "module mod_security") {
+		t.Fatalf("expected vhconf.conf to be restored on rollback, got:\n%s", string(afterRollback))
+	}
+
+	// 2) Happy path removal
+	okRunner := &fakeRunner{}
+	adapterOK := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: okRunner})
+	if err := adapterOK.RemoveDomainConfig("tenant.test"); err != nil {
+		t.Fatalf("RemoveDomainConfig happy path failed: %v", err)
+	}
+	afterRemove, _ := os.ReadFile(vhconfPath)
+	if strings.Contains(string(afterRemove), "module mod_security") {
+		t.Fatalf("expected module mod_security to be stripped from vhconf.conf, got:\n%s", string(afterRemove))
+	}
+}
+
+func TestAuditLogParsing_LibModSecurityV3TripleDashAndDetectionOnly(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "modsec_audit.log")
+
+	sample := `---dHH1Rd3G---A--
+[28/Nov/2026:20:35:33 +0000] 179589813335.838718 127.0.0.1 46432 127.0.0.1 8088
+---dHH1Rd3G---B--
+GET /?q=%3Cscript%3Ealert(1)%3C/script%3E&password=mysecret HTTP/1.1
+host: site-a.test
+authorization: Bearer topsecret123
+cookie: session=abc
+---dHH1Rd3G---F--
+HTTP/1.1 200 OK
+---dHH1Rd3G---H--
+ModSecurity: Warning. detected XSS using libinjection. [id "941100"] [msg "XSS Attack Detected via libinjection"] [tag "attack-xss"]
+ModSecurity: Warning. Matched "Operator Ge" against TX:BLOCKING_INBOUND_ANOMALY_SCORE. [id "949110"] [msg "Inbound Anomaly Score Exceeded (Total Score: 5)"] [tag "anomaly-evaluation"]
+---dHH1Rd3G---Z--
+`
+	if err := os.WriteFile(logPath, []byte(sample), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := QueryAuditLogFile(logPath, AuditQueryFilter{Domain: "site-a.test", Action: "detected"})
+	if err != nil {
+		t.Fatalf("QueryAuditLogFile failed: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("expected 1 detected hit, got %d", len(hits))
+	}
+	h := hits[0]
+	if h.ID != "179589813335.838718" || h.Action != "detected" || h.HTTPStatus != 200 || h.AnomalyScore != 5 || len(h.Rules) != 2 {
+		t.Fatalf("unexpected libmodsecurity v3 DetectionOnly hit: %+v", h)
+	}
+	for _, secret := range []string{"mysecret", "topsecret123", "session=abc"} {
+		if strings.Contains(h.URI, secret) || strings.Contains(h.RedactedRequestSummary, secret) {
+			t.Fatalf("secret %q leaked in hit: %+v", secret, h)
+		}
+	}
+}
+
+func TestValidateConfig_AllowsBenignOlsWarningsAndCatchesModSecSyntax(t *testing.T) {
+	root, layout := setupTestEnv(t, "ID=ubuntu\nVERSION_ID=\"24.04\"\n", "user nobody\ngroup nogroup\n", true)
+
+	// 1) Benign [WARN]-only output with exit status 1 from openlitespeed -t should pass.
+	warnRunner := &fakeRunner{
+		onRun: func(name string, args []string) (string, error) {
+			if strings.HasSuffix(name, "openlitespeed") && len(args) > 0 && args[0] == "-t" {
+				return "2026-11-28 20:32:13.023474 [WARN] [114] [config:server:vhosts:vhost:Example] Uid of /usr/local/lsws/Example/html/ is 0", errors.New("exit status 1")
+			}
+			return "OK", nil
+		},
+	}
+	adapter := NewOlsWafAdapter(AdapterOptions{RootDir: root, Layout: layout, Runner: warnRunner})
+	if err := adapter.ValidateConfig(); err != nil {
+		t.Fatalf("expected benign [WARN]-only openlitespeed -t to pass, got: %v", err)
+	}
+
+	// 2) Broken ModSecurity syntax in managed .conf file must be caught statically.
+	badPath := adapter.opts.hostPath(layout.GlobalAfterConfPath())
+	if err := os.MkdirAll(filepath.Dir(badPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badPath, []byte("SecRule INVALID \"unterminated\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.ValidateConfig(); err == nil {
+		t.Fatal("expected ValidateConfig to catch unterminated quote in global-after.conf")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // OlsWafAdapter implements WafAdapter for OpenLiteSpeed + libmodsecurity3 (ols-modsecurity).
@@ -39,6 +40,10 @@ func (a *OlsWafAdapter) olsBinaryPath() string {
 
 func (a *OlsWafAdapter) lswsctrlPath() string {
 	return filepath.Join(a.opts.OlsDir, "bin", "lswsctrl")
+}
+
+func (a *OlsWafAdapter) errorLogPath() string {
+	return a.opts.hostPath(filepath.Join(a.opts.OlsDir, "logs", "error.log"))
 }
 
 // Detect inspects the OpenLiteSpeed installation, mod_security.so, CRS version, OS family, and capabilities.
@@ -278,11 +283,32 @@ func (a *OlsWafAdapter) ApplyDomainConfig(domain string, layout SharedWafLayout,
 		return err
 	}
 
+	effectiveMode, err := ResolveEffectiveMode(globalCfg.Mode, cfg.Mode)
+	if err != nil {
+		return err
+	}
+
+	// Optionally keep global-before.conf in sync if HostScopedDomains was supplied (including empty slice to clear exclusions).
+	var globalBeforeContent string
+	updateGlobalBefore := a.opts.HostScopedDomains != nil
+	if updateGlobalBefore {
+		globalBeforeContent, err = RenderGlobalBeforeConf(globalCfg, a.opts.HostScopedDomains)
+		if err != nil {
+			return err
+		}
+	}
+
 	vhostWafContent, err := RenderDomainVhostWafConf(layout, globalCfg, cfg)
 	if err != nil {
 		return err
 	}
-	beforeContent, err := RenderDomainBeforeConf(globalCfg, cfg)
+	// Avoid duplicating rule IDs in OLS when HostScopedDomains already emits the domain's
+	// URI exclusions into server-level global-before.conf.
+	domainBeforeCfg := cfg
+	if updateGlobalBefore {
+		domainBeforeCfg.URIExclusions = nil
+	}
+	beforeContent, err := RenderDomainBeforeConf(globalCfg, domainBeforeCfg)
 	if err != nil {
 		return err
 	}
@@ -293,16 +319,6 @@ func (a *OlsWafAdapter) ApplyDomainConfig(domain string, layout SharedWafLayout,
 
 	for _, p := range []string{vhostWafPath, beforePath, afterPath} {
 		if err := AssertWritablePath(layout, p); err != nil {
-			return err
-		}
-	}
-
-	// Optionally keep global-before.conf in sync if HostScopedDomains was supplied.
-	var globalBeforeContent string
-	updateGlobalBefore := len(a.opts.HostScopedDomains) > 0
-	if updateGlobalBefore {
-		globalBeforeContent, err = RenderGlobalBeforeConf(globalCfg, a.opts.HostScopedDomains)
-		if err != nil {
 			return err
 		}
 	}
@@ -353,7 +369,7 @@ func (a *OlsWafAdapter) ApplyDomainConfig(domain string, layout SharedWafLayout,
 		_ = ChownWorker(w.hostPath, worker)
 	}
 
-	if err := a.updateVhostModSecurityBlock(vhostConf, vhostWafPath); err != nil {
+	if err := a.updateVhostModSecurityBlock(vhostConf, vhostWafPath, effectiveMode); err != nil {
 		_ = restoreBackupSnapshot(backup)
 		return fmt.Errorf("update vhconf.conf for %s: %w", domain, err)
 	}
@@ -412,21 +428,186 @@ func (a *OlsWafAdapter) RemoveDomainConfig(domain string) error {
 	return a.ReloadOrRollback(backup)
 }
 
-// ValidateConfig validates the OpenLiteSpeed configuration using `openlitespeed -t`.
+// ValidateConfig validates the OpenLiteSpeed configuration using `openlitespeed -t`
+// AND performs static syntax validation on all LiteControl-managed WAF `.conf` files
+// (because `openlitespeed -t` does not initialize mod_security.so or parse ModSecurity rules).
 func (a *OlsWafAdapter) ValidateConfig() error {
 	if _, err := os.Stat(a.httpdConfPath()); err != nil {
 		return fmt.Errorf("OLS httpd_config.conf missing at %s: %w", a.httpdConfPath(), err)
 	}
 
+	// 1) Validate managed WAF .conf files statically (balanced quotes, valid directives, valid Include targets).
+	if err := a.validateManagedWafConfFiles(); err != nil {
+		return err
+	}
+
+	// 2) Run `openlitespeed -t`.
+	// Note: OpenLiteSpeed 1.9+ exits with status 1 when benign [WARN] lines are emitted
+	// (e.g., default Example vhost root UID warning). Treat exit != 0 as a failure unless
+	// output contains ONLY [WARN]/[INFO]/[NOTICE] lines and zero [ERROR]/[FATAL] lines.
 	out, err := a.opts.Runner.Run(context.Background(), a.olsBinaryPath(), "-t")
 	if err != nil {
-		return fmt.Errorf("OLS config validation failed: %w (%s)", err, strings.TrimSpace(out))
+		if !isBenignOlsConfigTestOutput(out) {
+			return fmt.Errorf("OLS config validation failed: %w (%s)", err, strings.TrimSpace(out))
+		}
 	}
 	return nil
 }
 
-// ReloadOrRollback validates OLS config, reloads OLS cleanly, verifies process health,
-// and automatically restores the backup snapshot + reloads if any step fails.
+// isBenignOlsConfigTestOutput returns true ONLY when `openlitespeed -t` emitted
+// at least one [WARN]/[INFO]/[NOTICE] line and ZERO [ERROR]/[FATAL] or unknown lines.
+func isBenignOlsConfigTestOutput(out string) bool {
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" {
+		return false
+	}
+	hasBenign := false
+	for _, rawLine := range strings.Split(trimmed, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.Contains(line, "[ERROR]") || strings.Contains(line, "[FATAL]") {
+			return false
+		}
+		if strings.Contains(line, "[WARN]") || strings.Contains(line, "[INFO]") || strings.Contains(line, "[NOTICE]") {
+			hasBenign = true
+			continue
+		}
+		return false
+	}
+	return hasBenign
+}
+
+// validateManagedWafConfFiles verifies all existing LiteControl-managed WAF `.conf` files
+// for basic ModSecurity directive syntax, balanced quotes, and readable Include targets.
+func (a *OlsWafAdapter) validateManagedWafConfFiles() error {
+	layout := a.opts.Layout.normalized()
+	candidates := []string{
+		layout.BaseModSecurityConfPath(),
+		layout.CRSSetupConfPath(),
+		layout.GlobalBeforeConfPath(),
+		layout.GlobalAfterConfPath(),
+	}
+
+	domainsDir := a.opts.hostPath(filepath.Join(layout.BaseDir, "domains"))
+	if entries, err := os.ReadDir(domainsDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			for _, name := range []string{"vhost-waf.conf", "before.conf", "after.conf"} {
+				candidates = append(candidates, filepath.ToSlash(filepath.Join(layout.BaseDir, "domains", e.Name(), name)))
+			}
+		}
+	}
+
+	for _, logical := range candidates {
+		hostPath := a.opts.hostPath(logical)
+		data, err := os.ReadFile(hostPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read managed WAF config %s: %w", logical, err)
+		}
+		if err := validateModSecurityConfSyntax(logical, string(data), a.opts.hostPath); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateModSecurityConfSyntax(logicalPath string, content string, hostPathFn func(string) string) error {
+	lines := strings.Split(content, "\n")
+	var logicalLines []struct {
+		lineNum int
+		text    string
+	}
+
+	var cur strings.Builder
+	startLine := 0
+	for idx, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if cur.Len() == 0 {
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			startLine = idx + 1
+		}
+		if strings.HasSuffix(line, `\`) {
+			cur.WriteString(strings.TrimSuffix(line, `\`))
+			cur.WriteByte(' ')
+			continue
+		}
+		cur.WriteString(line)
+		logicalLines = append(logicalLines, struct {
+			lineNum int
+			text    string
+		}{lineNum: startLine, text: strings.TrimSpace(cur.String())})
+		cur.Reset()
+	}
+	if cur.Len() > 0 {
+		logicalLines = append(logicalLines, struct {
+			lineNum int
+			text    string
+		}{lineNum: startLine, text: strings.TrimSpace(cur.String())})
+	}
+
+	for _, ll := range logicalLines {
+		// Check balanced unescaped double quotes
+		inQuote := false
+		escaped := false
+		for i := 0; i < len(ll.text); i++ {
+			ch := ll.text[i]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inQuote = !inQuote
+			}
+		}
+		if inQuote {
+			return fmt.Errorf("ModSecurity syntax error in %s:%d: unterminated double quote", logicalPath, ll.lineNum)
+		}
+
+		fields := strings.Fields(ll.text)
+		if len(fields) == 0 {
+			continue
+		}
+		directive := fields[0]
+		if directive == "Include" {
+			if len(fields) < 2 {
+				return fmt.Errorf("ModSecurity syntax error in %s:%d: Include missing path", logicalPath, ll.lineNum)
+			}
+			incPath := strings.Trim(fields[1], `"`)
+			if !strings.ContainsAny(incPath, "*?[") {
+				if _, err := os.Stat(hostPathFn(incPath)); err != nil {
+					return fmt.Errorf("ModSecurity config error in %s:%d: included file %s not found", logicalPath, ll.lineNum, incPath)
+				}
+			}
+			continue
+		}
+		if !strings.HasPrefix(directive, "Sec") {
+			return fmt.Errorf("ModSecurity syntax error in %s:%d: unknown directive %q", logicalPath, ll.lineNum, directive)
+		}
+		if directive == "SecRule" && len(fields) < 3 {
+			return fmt.Errorf("ModSecurity syntax error in %s:%d: SecRule requires variables and operator", logicalPath, ll.lineNum)
+		}
+	}
+
+	return nil
+}
+
+// ReloadOrRollback validates OLS config, reloads OLS cleanly, verifies process health
+// AND checks OLS error.log for any newly emitted `[Module:mod_security]` load errors,
+// automatically restoring the backup snapshot + reloading if any step fails.
 func (a *OlsWafAdapter) ReloadOrRollback(backup BackupHandle) error {
 	ctx := context.Background()
 
@@ -437,6 +618,12 @@ func (a *OlsWafAdapter) ReloadOrRollback(backup BackupHandle) error {
 			return fmt.Errorf("config validation failed (%v) AND rollback failed (%v)", err, rbErr)
 		}
 		return fmt.Errorf("config validation failed; rolled back to previous config: %w", err)
+	}
+
+	errLogPath := a.errorLogPath()
+	var errLogOffset int64
+	if st, err := os.Stat(errLogPath); err == nil {
+		errLogOffset = st.Size()
 	}
 
 	if _, err := a.opts.Runner.Run(ctx, a.lswsctrlPath(), "reload"); err != nil {
@@ -459,7 +646,54 @@ func (a *OlsWafAdapter) ReloadOrRollback(backup BackupHandle) error {
 		return fmt.Errorf("OLS health check failed after reload; rolled back to previous working config: %w", err)
 	}
 
+	// Check OLS error.log for any `[Module:mod_security]` rule load errors emitted during reload.
+	if modErr := a.checkModSecurityReloadErrors(errLogPath, errLogOffset); modErr != nil {
+		rbErr := restoreBackupSnapshot(backup)
+		_, _ = a.opts.Runner.Run(ctx, a.lswsctrlPath(), "reload")
+		cleanupBackupSnapshot(backup)
+		if rbErr != nil {
+			return fmt.Errorf("ModSecurity load failed (%v) AND rollback failed (%v)", modErr, rbErr)
+		}
+		return fmt.Errorf("ModSecurity load failed after reload; rolled back to previous working config: %w", modErr)
+	}
+
 	cleanupBackupSnapshot(backup)
+	return nil
+}
+
+func (a *OlsWafAdapter) checkModSecurityReloadErrors(errLogPath string, startOffset int64) error {
+	// Only pause briefly in real production execution (RootDir == ""), never slow down unit tests.
+	if a.opts.RootDir == "" {
+		time.Sleep(400 * time.Millisecond)
+	}
+
+	f, err := os.Open(errLogPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	if st.Size() < startOffset {
+		startOffset = 0
+	}
+	if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+		return nil
+	}
+	data, err := io.ReadAll(f)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "[ERROR]") &&
+			(strings.Contains(line, "[Module:mod_security]") || strings.Contains(line, "mod_security")) {
+			return fmt.Errorf("%s", strings.TrimSpace(line))
+		}
+	}
 	return nil
 }
 
@@ -579,16 +813,21 @@ func (a *OlsWafAdapter) updateHttpdModSecurityBlock(httpdConfPath string, layout
 	return writeFileAtomic(httpdConfPath, []byte(updated), 0o640)
 }
 
-func (a *OlsWafAdapter) updateVhostModSecurityBlock(vhostConfPath string, vhostWafConfLogicalPath string) error {
+func (a *OlsWafAdapter) updateVhostModSecurityBlock(vhostConfPath string, vhostWafConfLogicalPath string, effectiveMode WafMode) error {
 	raw, err := os.ReadFile(vhostConfPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", vhostConfPath, err)
 	}
 
+	modsecDirective := "on"
+	if effectiveMode == ModeOff {
+		modsecDirective = "off"
+	}
+
 	var block strings.Builder
 	block.WriteString("module mod_security {\n")
 	block.WriteString("  ls_enabled              1\n")
-	block.WriteString("  modsecurity             on\n")
+	fmt.Fprintf(&block, "  modsecurity             %s\n", modsecDirective)
 	fmt.Fprintf(&block, "  modsecurity_rules_file  %s\n", vhostWafConfLogicalPath)
 	block.WriteString("}\n")
 

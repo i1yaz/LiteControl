@@ -34,10 +34,10 @@ var (
 	sensitiveParamRegex = regexp.MustCompile(`(?i)\b(password|passwd|pwd|token|access_token|refresh_token|secret|api_key|apikey|csrf|_token|session|sid)\s*([=:])\s*([^\s&;,\"'\)]+)`)
 	bearerRegex         = regexp.MustCompile(`(?i)(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
 
-	// ModSecurity serial audit boundary: --<txid>-<section>--
-	serialBoundaryRegex = regexp.MustCompile(`^--([A-Za-z0-9_-]+)-([A-Z])--$`)
-	// Section A line: [29/Nov/2026:01:12:34 +0000] <txid> <client_ip> <client_port> <server_ip> <server_port>
-	serialSectionARegex = regexp.MustCompile(`^\[([^\]]+)\]\s+\S+\s+(\S+)\s+\d+\s+\S+\s+\d+`)
+	// ModSecurity serial audit boundary: --<txid>-<section>-- (v2) or ---<txid>---<section>-- (libmodsecurity v3)
+	serialBoundaryRegex = regexp.MustCompile(`^-{2,3}([A-Za-z0-9_-]+)-{1,3}([A-Z])--$`)
+	// Section A line: [29/Nov/2026:01:12:34 +0000] <unique_id> <client_ip> <client_port> <server_ip> <server_port>
+	serialSectionARegex = regexp.MustCompile(`^\[([^\]]+)\]\s+(\S+)\s+(\S+)\s+\d+\s+\S+\s+\d+`)
 	// Section H rule attributes
 	ruleIDRegex       = regexp.MustCompile(`\[id "(\d+)"\]`)
 	ruleMsgRegex      = regexp.MustCompile(`\[msg "([^"]*)"\]`)
@@ -198,7 +198,7 @@ func parseJSONAuditLine(line string) (AuditHit, bool) {
 				anomalyScore = sc
 			}
 		}
-		if strings.Contains(strings.ToLower(msg.Message), "access denied") || id == 949110 || id == 959100 {
+		if strings.Contains(strings.ToLower(msg.Message), "access denied") {
 			denied = true
 		}
 		tags := msg.Details.Tags
@@ -269,11 +269,14 @@ func parseSerialTransaction(lines []string) (AuditHit, bool) {
 		Rules: []AuditRuleMatch{},
 	}
 
-	// Section A: timestamp + client IP
+	// Section A: timestamp + unique_id + client IP
 	for _, l := range sections["A"] {
-		if m := serialSectionARegex.FindStringSubmatch(strings.TrimSpace(l)); len(m) == 3 {
+		if m := serialSectionARegex.FindStringSubmatch(strings.TrimSpace(l)); len(m) == 4 {
 			hit.Timestamp = normalizeAuditTimestamp(m[1])
-			hit.ClientIP = m[2]
+			if m[2] != "" {
+				hit.ID = m[2]
+			}
+			hit.ClientIP = m[3]
 			break
 		}
 	}
@@ -313,11 +316,11 @@ func parseSerialTransaction(lines []string) (AuditHit, bool) {
 		}
 	}
 
-	// Section H: audit trailer / matched rules
+	// Section H: audit trailer / matched rules (supports both ModSecurity v2 "Message:" and libmodsecurity v3 "ModSecurity:")
 	denied := false
 	for _, l := range sections["H"] {
 		trimmed := strings.TrimSpace(l)
-		if !strings.HasPrefix(trimmed, "Message:") {
+		if !strings.HasPrefix(trimmed, "Message:") && !strings.HasPrefix(trimmed, "ModSecurity:") {
 			continue
 		}
 		if strings.Contains(strings.ToLower(trimmed), "access denied") {
@@ -349,9 +352,6 @@ func parseSerialTransaction(lines []string) (AuditHit, bool) {
 			tags = []string{}
 		}
 		if ruleID > 0 || msg != "" {
-			if ruleID == 949110 || ruleID == 959100 {
-				denied = true
-			}
 			hit.Rules = append(hit.Rules, AuditRuleMatch{
 				ID:      ruleID,
 				Message: msg,
