@@ -461,21 +461,26 @@ const isDkimRecord = (record) =>
                             </div>
                         </div>
 
-                        <div class="text-xs text-theme-text-secondary">
-                            <span class="text-theme-text-muted">Host:</span>
-                            <code class="ml-1.5 font-mono text-theme-text-primary break-all">{{ record.host }}</code>
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                            <div class="lg:col-span-4 min-w-0">
+                                <CopyableCodeBlock
+                                    :value="record.host"
+                                    label="Host / Name"
+                                />
+                            </div>
+                            <div class="lg:col-span-8 min-w-0">
+                                <CopyableCodeBlock
+                                    v-if="isDkimRecord(record) && dkimDisplayMode === 'chunks' && record.chunks && record.chunks.length > 0"
+                                    :value="formatChunkedTxt(record.chunks)"
+                                    :label="`${record.purpose} Value (255-char Quoted Chunks)`"
+                                />
+                                <CopyableCodeBlock
+                                    v-else
+                                    :value="record.value"
+                                    :label="`${record.purpose} Value`"
+                                />
+                            </div>
                         </div>
-
-                        <CopyableCodeBlock
-                            v-if="isDkimRecord(record) && dkimDisplayMode === 'chunks' && record.chunks && record.chunks.length > 0"
-                            :value="formatChunkedTxt(record.chunks)"
-                            :label="`${record.purpose} Value (255-char Quoted Chunks)`"
-                        />
-                        <CopyableCodeBlock
-                            v-else
-                            :value="record.value"
-                            :label="`${record.purpose} Value`"
-                        />
 
                         <div
                             v-if="dnsCheckResults[dnsRecordKey(record)]?.status === 'mismatch' && dnsCheckResults[dnsRecordKey(record)]?.found?.length"
