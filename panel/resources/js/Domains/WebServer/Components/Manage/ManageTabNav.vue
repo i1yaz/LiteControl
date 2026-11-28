@@ -7,6 +7,7 @@ import {
     FileText,
     SlidersHorizontal,
     Lock,
+    ShieldCheck,
     Folder,
     Rocket
 } from '@lucide/vue';
@@ -30,6 +31,7 @@ const iconMap = {
     FileText,
     SlidersHorizontal,
     Lock,
+    ShieldCheck,
     Folder,
     Rocket,
 };

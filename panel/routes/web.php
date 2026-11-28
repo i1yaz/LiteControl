@@ -24,7 +24,9 @@ use App\Http\Controllers\Mail\MailSpamFilterController;
 use App\Http\Controllers\PanelConfig\ConfigurationController;
 use App\Http\Controllers\PanelConfig\ThemeController;
 use App\Http\Controllers\PhpRuntime\PhpController;
+use App\Http\Controllers\Security\DomainWafController;
 use App\Http\Controllers\Security\SecurityController;
+use App\Http\Controllers\Security\WafController;
 use App\Http\Controllers\ServerOps\DashboardController;
 use App\Http\Controllers\ServerOps\ModuleController;
 use App\Http\Controllers\ServerOps\ServerController;
@@ -176,6 +178,13 @@ Route::middleware('auth')->group(function () {
     Route::post('/security/two-factor/confirm', [SecurityController::class, 'confirmTwoFactor'])->name('security.two-factor.confirm');
     Route::post('/security/two-factor/toggle', [SecurityController::class, 'toggleTwoFactor'])->name('security.two-factor.toggle');
 
+    // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy)
+    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->name('domains.waf.show');
+    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->name('domains.waf.update');
+    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->name('domains.waf.logs');
+    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->name('domains.waf.exclusions.store');
+    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->name('domains.waf.exclusions.destroy');
+
     // Source Control — Settings, GitHub App Manifest & Setup Flow
     Route::get('/settings/source-control', [SourceControlController::class, 'index'])
         ->name('source-control.index');
@@ -261,7 +270,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/security/ssh-port', [SecurityController::class, 'updateSshPort'])->name('security.ssh-port.update');
         Route::get('/security/panel-ssl', [SecurityController::class, 'panelSsl'])->name('security.panel-ssl');
         Route::post('/security/panel-ssl', [SecurityController::class, 'updatePanelSsl'])->name('security.panel-ssl.update');
-        Route::get('/security/modsecurity', [SecurityController::class, 'modSecurity'])->name('security.modsecurity');
+        Route::get('/security/modsecurity', [WafController::class, 'adminIndex'])->name('security.modsecurity');
+        Route::put('/security/modsecurity/global', [WafController::class, 'updateGlobal'])->name('security.modsecurity.global.update');
+        Route::get('/security/modsecurity/logs', [WafController::class, 'adminLogs'])->name('security.modsecurity.logs');
         Route::get('/security/imunifyav', [SecurityController::class, 'imunifyAv'])->name('security.imunifyav');
 
         // Module Manager (Admin Only)
