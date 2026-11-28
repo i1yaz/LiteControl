@@ -147,8 +147,34 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 			return InstallResult{}, fmt.Errorf("mkdir %s: %w", d, err)
 		}
 	}
-	if _, err := runner.Run(ctx, "chown", "-R", "vmail:vmail", filepath.Join(rootDir, "var", "vmail")); err != nil {
-		return InstallResult{}, fmt.Errorf("chown /var/vmail: %w", err)
+
+	// Ensure runtime service users/groups own their 0640/0750 paths.
+	dovecotSQLRel := "etc/dovecot/dovecot-sql.conf.ext"
+	if caps.DovecotSeries == Dovecot24 {
+		dovecotSQLRel = "etc/dovecot/conf.d/auth-sql.conf.ext"
+	}
+	ownerships := []struct {
+		owner     string
+		relPath   string
+		recursive bool
+	}{
+		{owner: "vmail:vmail", relPath: "var/vmail", recursive: true},
+		{owner: "root:postfix", relPath: "etc/postfix/sql", recursive: true},
+		{owner: "root:dovecot", relPath: dovecotSQLRel, recursive: false},
+		{owner: tplData.RspamdUser + ":" + tplData.RspamdUser, relPath: "var/lib/rspamd/dkim", recursive: true},
+		{owner: "root:" + tplData.RspamdUser, relPath: "etc/lc-rspamd-redis/redis.conf", recursive: false},
+	}
+	for _, o := range ownerships {
+		target := filepath.Join(rootDir, filepath.FromSlash(o.relPath))
+		var args []string
+		if o.recursive {
+			args = []string{"-R", o.owner, target}
+		} else {
+			args = []string{o.owner, target}
+		}
+		if _, err := runner.Run(ctx, "chown", args...); err != nil {
+			return InstallResult{}, fmt.Errorf("chown %s %s: %w", o.owner, o.relPath, err)
+		}
 	}
 
 	sniMapPath := filepath.Join(rootDir, "etc", "postfix", "vmail_ssl.map")
