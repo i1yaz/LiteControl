@@ -243,6 +243,7 @@ func TestInstallCoreAndUninstallCore(t *testing.T) {
 		"CREATE USER IF NOT EXISTS 'lc_mail_ro'@'127.0.0.1' IDENTIFIED BY 'ro-secret'",
 		"ALTER USER 'lc_mail_ro'@'127.0.0.1' IDENTIFIED BY 'ro-secret'",
 		"GRANT SELECT ON `litecontrol`.`v_dovecot_users` TO 'lc_mail_ro'@'127.0.0.1'",
+		"chown -R vmail:vmail",
 		"restorecon -RF /etc/postfix",
 		"postfix check",
 		"doveconf -n",

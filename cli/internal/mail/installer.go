@@ -147,6 +147,9 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 			return InstallResult{}, fmt.Errorf("mkdir %s: %w", d, err)
 		}
 	}
+	if _, err := runner.Run(ctx, "chown", "-R", "vmail:vmail", filepath.Join(rootDir, "var", "vmail")); err != nil {
+		return InstallResult{}, fmt.Errorf("chown /var/vmail: %w", err)
+	}
 
 	sniMapPath := filepath.Join(rootDir, "etc", "postfix", "vmail_ssl.map")
 	if _, err := os.Stat(sniMapPath); os.IsNotExist(err) {
