@@ -38,6 +38,8 @@ PASS_COUNT=0
 FAIL_COUNT=0
 BACKUP_HTTPD=""
 PANEL_PID=""
+DETECTED_ENGINE="openlitespeed"
+HTTPD_CONF_FILE="${OLS_DIR}/conf/httpd_config.conf"
 
 log_info()  { printf '\033[1;34m[INFO]\033[0m  %s\n' "$*"; }
 log_pass()  { PASS_COUNT=$((PASS_COUNT + 1)); printf '\033[1;32m[PASS]\033[0m  %s\n' "$*"; }
@@ -70,7 +72,7 @@ cleanup() {
     rm -rf "/tmp/lc-waf-e2e"
 
     if [[ -n "${BACKUP_HTTPD}" && -f "${BACKUP_HTTPD}" ]]; then
-        cp -f "${BACKUP_HTTPD}" "${OLS_DIR}/conf/httpd_config.conf"
+        cp -f "${BACKUP_HTTPD}" "${HTTPD_CONF_FILE}"
         rm -f "${BACKUP_HTTPD}"
         "${OLS_DIR}/bin/lswsctrl" reload >/dev/null 2>&1 || true
     fi
@@ -114,6 +116,9 @@ clear_audit_log() {
     if [[ -f "${WAF_LOG_FILE}" ]]; then
         : > "${WAF_LOG_FILE}"
     fi
+    if [[ -f "${OLS_DIR}/logs/security_audit.log" ]]; then
+        : > "${OLS_DIR}/logs/security_audit.log"
+    fi
 }
 
 http_status() {
@@ -150,7 +155,91 @@ setup_test_vhosts() {
 
     mkdir -p "${OLS_DIR}/conf/vhosts/${SITE_A}" "${OLS_DIR}/conf/vhosts/${SITE_B}"
 
-    cat > "${OLS_DIR}/conf/vhosts/${SITE_A}/vhconf.conf" <<EOF
+    DETECTED_ENGINE="$("${LC_CLI_BIN}" --json waf detect 2>/dev/null | jq -r '.data.engine // "openlitespeed"' || echo "openlitespeed")"
+    if [[ "${DETECTED_ENGINE}" == "litespeed_enterprise" ]]; then
+        HTTPD_CONF_FILE="${OLS_DIR}/conf/httpd_config.xml"
+        cat > "${OLS_DIR}/conf/vhosts/${SITE_A}/vhconf.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<virtualHostConfig>
+  <docRoot>${VHOST_A_ROOT}/public_html</docRoot>
+  <enableGzip>1</enableGzip>
+  <index>
+    <useServer>0</useServer>
+    <indexFiles>index.html</indexFiles>
+  </index>
+</virtualHostConfig>
+EOF
+        cat > "${OLS_DIR}/conf/vhosts/${SITE_B}/vhconf.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<virtualHostConfig>
+  <docRoot>${VHOST_B_ROOT}/public_html</docRoot>
+  <enableGzip>1</enableGzip>
+  <index>
+    <useServer>0</useServer>
+    <indexFiles>index.html</indexFiles>
+  </index>
+</virtualHostConfig>
+EOF
+        BACKUP_HTTPD="$(mktemp /tmp/lc-httpd-backup.XXXXXX)"
+        cp -f "${HTTPD_CONF_FILE}" "${BACKUP_HTTPD}"
+
+        python3 - "${HTTPD_CONF_FILE}" "${SITE_A}" "${SITE_B}" "${WAF_TEST_PORT}" <<'PYEOF'
+import sys, re
+
+conf_path, site_a, site_b, port = sys.argv[1:5]
+with open(conf_path, 'r', encoding='utf-8') as f:
+    text = f.read()
+
+vh_block = f"""<!-- BEGIN_LC_WAF_E2E_VH -->
+    <virtualHost>
+      <name>{site_a}</name>
+      <vhRoot>/tmp/lc-waf-e2e/{site_a}</vhRoot>
+      <configFile>$SERVER_ROOT/conf/vhosts/{site_a}/vhconf.xml</configFile>
+      <allowSymbolLink>1</allowSymbolLink>
+      <enableScript>1</enableScript>
+      <restrained>0</restrained>
+    </virtualHost>
+    <virtualHost>
+      <name>{site_b}</name>
+      <vhRoot>/tmp/lc-waf-e2e/{site_b}</vhRoot>
+      <configFile>$SERVER_ROOT/conf/vhosts/{site_b}/vhconf.xml</configFile>
+      <allowSymbolLink>1</allowSymbolLink>
+      <enableScript>1</enableScript>
+      <restrained>0</restrained>
+    </virtualHost>
+<!-- END_LC_WAF_E2E_VH -->"""
+
+lst_block = f"""<!-- BEGIN_LC_WAF_E2E_LST -->
+    <listener>
+      <name>LcWafE2E</name>
+      <address>127.0.0.1:{port}</address>
+      <secure>0</secure>
+      <vhostMapList>
+        <vhostMap><vhost>{site_a}</vhost><domain>{site_a}</domain></vhostMap>
+        <vhostMap><vhost>{site_b}</vhost><domain>{site_b}</domain></vhostMap>
+      </vhostMapList>
+    </listener>
+<!-- END_LC_WAF_E2E_LST -->"""
+
+text = re.sub(r"<!-- BEGIN_LC_WAF_E2E_VH -->.*?<!-- END_LC_WAF_E2E_VH -->\n?", "", text, flags=re.S)
+text = re.sub(r"<!-- BEGIN_LC_WAF_E2E_LST -->.*?<!-- END_LC_WAF_E2E_LST -->\n?", "", text, flags=re.S)
+
+if "</virtualHostList>" in text:
+    text = text.replace("</virtualHostList>", vh_block + "\n  </virtualHostList>", 1)
+else:
+    text = text.replace("</httpServerConfig>", f"  <virtualHostList>\n{vh_block}\n  </virtualHostList>\n</httpServerConfig>", 1)
+
+if "</listenerList>" in text:
+    text = text.replace("</listenerList>", lst_block + "\n  </listenerList>", 1)
+else:
+    text = text.replace("</httpServerConfig>", f"  <listenerList>\n{lst_block}\n  </listenerList>\n</httpServerConfig>", 1)
+
+with open(conf_path, 'w', encoding='utf-8') as f:
+    f.write(text)
+PYEOF
+    else
+        HTTPD_CONF_FILE="${OLS_DIR}/conf/httpd_config.conf"
+        cat > "${OLS_DIR}/conf/vhosts/${SITE_A}/vhconf.conf" <<EOF
 docRoot                   ${VHOST_A_ROOT}/public_html
 enableGzip                1
 
@@ -186,7 +275,7 @@ module cache {
 }
 EOF
 
-    cat > "${OLS_DIR}/conf/vhosts/${SITE_B}/vhconf.conf" <<EOF
+        cat > "${OLS_DIR}/conf/vhosts/${SITE_B}/vhconf.conf" <<EOF
 docRoot                   ${VHOST_B_ROOT}/public_html
 enableGzip                1
 
@@ -196,11 +285,11 @@ index {
 }
 EOF
 
-    BACKUP_HTTPD="$(mktemp /tmp/lc-httpd-backup.XXXXXX)"
-    cp -f "${OLS_DIR}/conf/httpd_config.conf" "${BACKUP_HTTPD}"
+        BACKUP_HTTPD="$(mktemp /tmp/lc-httpd-backup.XXXXXX)"
+        cp -f "${HTTPD_CONF_FILE}" "${BACKUP_HTTPD}"
 
-    # Remove any prior e2e test blocks before appending cleanly
-    python3 - "${OLS_DIR}/conf/httpd_config.conf" "${SITE_A}" "${SITE_B}" "${WAF_TEST_PORT}" <<'PYEOF'
+        # Remove any prior e2e test blocks before appending cleanly
+        python3 - "${HTTPD_CONF_FILE}" "${SITE_A}" "${SITE_B}" "${WAF_TEST_PORT}" <<'PYEOF'
 import sys, re
 
 conf_path, site_a, site_b, port = sys.argv[1:5]
@@ -240,6 +329,7 @@ listener LcWafE2E {{
 with open(conf_path, 'w', encoding='utf-8') as f:
     f.write(text.rstrip() + "\n" + block)
 PYEOF
+    fi
 
     ols_ensure_running
     "${OLS_DIR}/bin/lswsctrl" reload >/dev/null 2>&1 || "${OLS_DIR}/bin/lswsctrl" restart >/dev/null 2>&1
@@ -261,8 +351,8 @@ test_1_health() {
 
     detect_out="$("${LC_CLI_BIN}" --json waf detect)"
     assert_contains "waf detect succeeded" "${detect_out}" '"status":"success"'
-    assert_contains "engine is openlitespeed" "${detect_out}" '"engine":"openlitespeed"'
-    assert_contains "mod_security.so installed" "${detect_out}" '"module_installed":true'
+    assert_contains "engine matches detected (${DETECTED_ENGINE})" "${detect_out}" "\"engine\":\"${DETECTED_ENGINE}\""
+    assert_contains "WAF module installed" "${detect_out}" '"module_installed":true'
 
     local crs_ver
     crs_ver="$(printf '%s' "${detect_out}" | jq -r '.data.crs_version // ""')"
@@ -272,16 +362,22 @@ test_1_health() {
         log_fail "Expected OWASP CRS 4.x, got '${crs_ver}'"
     fi
 
-    # Apply global config mode=on so httpd_config.conf is wired
+    # Apply global config mode=on so server config is wired
     local apply_out
     apply_out="$("${LC_CLI_BIN}" --json waf apply-global --payload '{"mode":"on","paranoia_level":1,"detection_paranoia_level":0,"anomaly_inbound_threshold":5,"anomaly_outbound_threshold":4,"request_body_limit":13107200,"request_body_no_files_limit":1048576,"response_inspection_enabled":false,"global_disabled_rule_ids":[]}')"
     assert_contains "waf apply-global (on) succeeded" "${apply_out}" '"status":"success"'
 
     local httpd_content
-    httpd_content="$(cat "${OLS_DIR}/conf/httpd_config.conf")"
-    assert_contains "httpd_config.conf has ls_enabled 1" "${httpd_content}" "ls_enabled              1"
-    assert_contains "httpd_config.conf has modsecurity on" "${httpd_content}" "modsecurity             on"
-    assert_not_contains "httpd_config.conf has zero backtick inline blocks" "${httpd_content}" '`'
+    httpd_content="$(cat "${HTTPD_CONF_FILE}")"
+    if [[ "${DETECTED_ENGINE}" == "litespeed_enterprise" ]]; then
+        assert_contains "httpd_config.xml has <requestFilter>" "${httpd_content}" "<requestFilter>"
+        assert_contains "httpd_config.xml disables .htaccess override by default" "${httpd_content}" "<disableHtaccessOverride>1</disableHtaccessOverride>"
+        assert_contains "httpd_config.xml includes base/modsecurity.conf" "${httpd_content}" "Include ${WAF_BASE_DIR}/base/modsecurity.conf"
+    else
+        assert_contains "httpd_config.conf has ls_enabled 1" "${httpd_content}" "ls_enabled              1"
+        assert_contains "httpd_config.conf has modsecurity on" "${httpd_content}" "modsecurity             on"
+        assert_not_contains "httpd_config.conf has zero backtick inline blocks" "${httpd_content}" '`'
+    fi
 }
 
 test_2_mode_matrix() {
@@ -568,10 +664,24 @@ test_8_reverse_proxy_real_ip() {
 
     local saved_httpd
     saved_httpd="$(mktemp /tmp/lc-httpd-proxy.XXXXXX)"
-    cp -f "${OLS_DIR}/conf/httpd_config.conf" "${saved_httpd}"
+    cp -f "${HTTPD_CONF_FILE}" "${saved_httpd}"
 
     # 8a) Proxy header trust disabled (useIpInProxyHeader 0) -> spoofed headers MUST be ignored
-    python3 - "${OLS_DIR}/conf/httpd_config.conf" <<'PYEOF'
+    if [[ "${DETECTED_ENGINE}" == "litespeed_enterprise" ]]; then
+        python3 - "${HTTPD_CONF_FILE}" <<'PYEOF'
+import sys, re
+p = sys.argv[1]
+with open(p, 'r', encoding='utf-8') as f:
+    text = f.read()
+if re.search(r'<useIpInProxyHeader>.*?</useIpInProxyHeader>', text):
+    text = re.sub(r'<useIpInProxyHeader>.*?</useIpInProxyHeader>', '<useIpInProxyHeader>0</useIpInProxyHeader>', text)
+else:
+    text = text.replace('</httpServerConfig>', '  <useIpInProxyHeader>0</useIpInProxyHeader>\n</httpServerConfig>', 1)
+with open(p, 'w', encoding='utf-8') as f:
+    f.write(text)
+PYEOF
+    else
+        python3 - "${HTTPD_CONF_FILE}" <<'PYEOF'
 import sys, re
 p = sys.argv[1]
 with open(p, 'r', encoding='utf-8') as f:
@@ -583,6 +693,7 @@ else:
 with open(p, 'w', encoding='utf-8') as f:
     f.write(text)
 PYEOF
+    fi
     "${OLS_DIR}/bin/lswsctrl" reload >/dev/null 2>&1
     sleep 1
 
@@ -596,7 +707,22 @@ PYEOF
     assert_eq "Untrusted proxy header cannot spoof audit client_ip" "127.0.0.1" "${logged_ip}"
 
     # 8b) Enable trusted proxy mode (useIpInProxyHeader 2 + accessControl 127.0.0.1T) -> X-Forwarded-For recorded as real client_ip
-    python3 - "${OLS_DIR}/conf/httpd_config.conf" <<'PYEOF'
+    if [[ "${DETECTED_ENGINE}" == "litespeed_enterprise" ]]; then
+        python3 - "${HTTPD_CONF_FILE}" <<'PYEOF'
+import sys, re
+p = sys.argv[1]
+with open(p, 'r', encoding='utf-8') as f:
+    text = f.read()
+text = re.sub(r'<useIpInProxyHeader>.*?</useIpInProxyHeader>', '<useIpInProxyHeader>2</useIpInProxyHeader>', text)
+if '<accessControl>' in text:
+    text = re.sub(r'(<allow>[^<]+)(</allow>)', r'\1, 127.0.0.1T\2', text, count=1)
+else:
+    text = text.replace('</httpServerConfig>', '  <accessControl><allow>ALL, 127.0.0.1T</allow></accessControl>\n</httpServerConfig>', 1)
+with open(p, 'w', encoding='utf-8') as f:
+    f.write(text)
+PYEOF
+    else
+        python3 - "${HTTPD_CONF_FILE}" <<'PYEOF'
 import sys, re
 p = sys.argv[1]
 with open(p, 'r', encoding='utf-8') as f:
@@ -612,6 +738,7 @@ else:
 with open(p, 'w', encoding='utf-8') as f:
     f.write(text)
 PYEOF
+    fi
     "${OLS_DIR}/bin/lswsctrl" reload >/dev/null 2>&1
     sleep 1
 
@@ -621,8 +748,8 @@ PYEOF
     logged_ip="$("${LC_CLI_BIN}" --json waf logs --domain "${SITE_A}" --limit 1 | jq -r '.data.hits[0].client_ip // ""')"
     assert_eq "Trusted proxy X-Forwarded-For recorded as real client_ip" "203.0.113.55" "${logged_ip}"
 
-    # Restore original httpd_config.conf
-    cp -f "${saved_httpd}" "${OLS_DIR}/conf/httpd_config.conf"
+    # Restore original server config
+    cp -f "${saved_httpd}" "${HTTPD_CONF_FILE}"
     rm -f "${saved_httpd}"
     "${OLS_DIR}/bin/lswsctrl" reload >/dev/null 2>&1
     sleep 1

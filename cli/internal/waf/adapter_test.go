@@ -123,7 +123,7 @@ virtualhost Example {
 	}
 }
 
-func TestAdapterFactoryAndLswsStub(t *testing.T) {
+func TestAdapterFactoryResolvesLswsEnterprise(t *testing.T) {
 	root := t.TempDir()
 	lswsBinDir := filepath.Join(root, "usr", "local", "lsws", "bin")
 	if err := os.MkdirAll(lswsBinDir, 0o755); err != nil {
@@ -146,18 +146,14 @@ func TestAdapterFactoryAndLswsStub(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Detect failed: %v", err)
 	}
-	if info.Engine != "litespeed_enterprise" || !info.Capabilities.SupportsHtaccessOverride || !info.Capabilities.SupportsCaptchaAction {
+	if info.Engine != "litespeed_enterprise" ||
+		info.WafEngine != "lsws_native" ||
+		!info.ModuleInstalled ||
+		!info.Capabilities.SupportsHtaccessOverride ||
+		info.Capabilities.SupportsJSONAuditLog ||
+		info.Capabilities.SupportsConcurrentAuditLog ||
+		!info.Capabilities.SupportsCaptchaAction {
 		t.Fatalf("unexpected LSWS EngineInfo: %+v", info)
-	}
-
-	if err := lsws.InstallOrVerify(OSFamilyDebian); !errors.Is(err, ErrEngineAdapterNotImplemented) {
-		t.Fatalf("expected ErrEngineAdapterNotImplemented, got %v", err)
-	}
-	if err := lsws.ApplyGlobalConfig(DefaultSharedWafLayout(), DefaultGlobalWafConfig()); !errors.Is(err, ErrEngineAdapterNotImplemented) {
-		t.Fatalf("expected ErrEngineAdapterNotImplemented, got %v", err)
-	}
-	if _, err := lsws.QueryAuditHits(AuditQueryFilter{}); !errors.Is(err, ErrEngineAdapterNotImplemented) {
-		t.Fatalf("expected ErrEngineAdapterNotImplemented, got %v", err)
 	}
 }
 

@@ -482,7 +482,11 @@ func isBenignOlsConfigTestOutput(out string) bool {
 // validateManagedWafConfFiles verifies all existing LiteControl-managed WAF `.conf` files
 // for basic ModSecurity directive syntax, balanced quotes, and readable Include targets.
 func (a *OlsWafAdapter) validateManagedWafConfFiles() error {
-	layout := a.opts.Layout.normalized()
+	return validateManagedWafConfFiles(a.opts)
+}
+
+func validateManagedWafConfFiles(opts AdapterOptions) error {
+	layout := opts.Layout.normalized()
 	candidates := []string{
 		layout.BaseModSecurityConfPath(),
 		layout.CRSSetupConfPath(),
@@ -490,7 +494,7 @@ func (a *OlsWafAdapter) validateManagedWafConfFiles() error {
 		layout.GlobalAfterConfPath(),
 	}
 
-	domainsDir := a.opts.hostPath(filepath.Join(layout.BaseDir, "domains"))
+	domainsDir := opts.hostPath(filepath.Join(layout.BaseDir, "domains"))
 	if entries, err := os.ReadDir(domainsDir); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() {
@@ -503,7 +507,7 @@ func (a *OlsWafAdapter) validateManagedWafConfFiles() error {
 	}
 
 	for _, logical := range candidates {
-		hostPath := a.opts.hostPath(logical)
+		hostPath := opts.hostPath(logical)
 		data, err := os.ReadFile(hostPath)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -511,7 +515,7 @@ func (a *OlsWafAdapter) validateManagedWafConfFiles() error {
 			}
 			return fmt.Errorf("read managed WAF config %s: %w", logical, err)
 		}
-		if err := validateModSecurityConfSyntax(logical, string(data), a.opts.hostPath); err != nil {
+		if err := validateModSecurityConfSyntax(logical, string(data), opts.hostPath); err != nil {
 			return err
 		}
 	}
@@ -704,71 +708,11 @@ func (a *OlsWafAdapter) QueryAuditHits(filter AuditQueryFilter) ([]AuditHit, err
 }
 
 func (a *OlsWafAdapter) ensureManagedDirectories(layout SharedWafLayout, worker WorkerIdentity) error {
-	layout = layout.normalized()
-	dirs := []struct {
-		path  string
-		mode  os.FileMode
-		chown bool
-	}{
-		{a.opts.hostPath(layout.BaseDir), 0o750, false},
-		{a.opts.hostPath(filepath.Join(layout.BaseDir, "base")), 0o750, false},
-		{a.opts.hostPath(filepath.Join(layout.BaseDir, "crs")), 0o750, false},
-		{a.opts.hostPath(layout.CRSUpstreamDir()), 0o750, false},
-		{a.opts.hostPath(filepath.Join(layout.BaseDir, "exclusions")), 0o750, false},
-		{a.opts.hostPath(filepath.Join(layout.BaseDir, "domains")), 0o750, false},
-		{a.opts.hostPath(layout.LogDir), 0o750, true},
-		{a.opts.hostPath(layout.VarLibDir), 0o770, true},
-		{a.opts.hostPath(layout.TmpDir()), 0o770, true},
-		{a.opts.hostPath(layout.DataDir()), 0o770, true},
-	}
-
-	for _, d := range dirs {
-		if err := os.MkdirAll(d.path, d.mode); err != nil {
-			return fmt.Errorf("mkdir %s: %w", d.path, err)
-		}
-		_ = os.Chmod(d.path, d.mode)
-		if d.chown {
-			_ = ChownWorker(d.path, worker)
-		}
-	}
-
-	// Ensure audit log file exists with strict non-world-readable permissions (0640).
-	auditHostPath := a.opts.hostPath(layout.AuditLogPath())
-	if _, err := os.Stat(auditHostPath); os.IsNotExist(err) {
-		f, err := os.OpenFile(auditHostPath, os.O_CREATE|os.O_WRONLY, 0o640)
-		if err != nil {
-			return fmt.Errorf("create audit log %s: %w", auditHostPath, err)
-		}
-		_ = f.Close()
-		_ = os.Chmod(auditHostPath, 0o640)
-		_ = ChownWorker(auditHostPath, worker)
-	}
-
-	return nil
+	return ensureManagedWafDirectories(a.opts, layout, worker)
 }
 
 func (a *OlsWafAdapter) ensureLogrotateConfig(layout SharedWafLayout, worker WorkerIdentity) error {
-	logrotateDir := a.opts.hostPath("/etc/logrotate.d")
-	if err := os.MkdirAll(logrotateDir, 0o755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", logrotateDir, err)
-	}
-
-	content := fmt.Sprintf(`# Managed by LiteControl WAF — DO NOT EDIT MANUALLY
-%s {
-    daily
-    maxsize 50M
-    rotate 14
-    missingok
-    notifempty
-    compress
-    delaycompress
-    copytruncate
-    create 0640 %s %s
-}
-`, layout.AuditLogPath(), worker.User, worker.Group)
-
-	target := filepath.Join(logrotateDir, "litecontrol-waf")
-	return writeFileAtomic(target, []byte(content), 0o644)
+	return ensureWafLogrotateConfig(a.opts, layout, worker)
 }
 
 func (a *OlsWafAdapter) updateHttpdModSecurityBlock(httpdConfPath string, layout SharedWafLayout) error {

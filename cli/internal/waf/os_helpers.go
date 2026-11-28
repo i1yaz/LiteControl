@@ -3,7 +3,9 @@ package waf
 import (
 	"bufio"
 	"context"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -129,6 +131,136 @@ func ParseOlsWorkerIdentity(httpdConfPath string, osFamily string) WorkerIdentit
 	}
 
 	return id
+}
+
+// ParseLswsWorkerIdentity dynamically parses top-level `<user>` and `<group>` elements
+// from LiteSpeed Enterprise's `/usr/local/lsws/conf/httpd_config.xml`, falling back
+// to `nobody:nogroup` (Debian/Ubuntu) or `nobody:nobody` (RHEL/Rocky/AlmaLinux).
+func ParseLswsWorkerIdentity(httpdXMLPath string, osFamily string) WorkerIdentity {
+	fallbackGroup := "nogroup"
+	if osFamily == OSFamilyRHEL {
+		fallbackGroup = "nobody"
+	}
+	id := WorkerIdentity{
+		User:  "nobody",
+		Group: fallbackGroup,
+	}
+
+	f, err := os.Open(httpdXMLPath)
+	if err != nil {
+		return id
+	}
+	defer f.Close()
+
+	dec := xml.NewDecoder(f)
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return id
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			// Top-level child of <httpServerConfig> is depth 2.
+			if depth == 2 && (t.Name.Local == "user" || t.Name.Local == "group") {
+				var val string
+				if err := dec.DecodeElement(&val, &t); err == nil {
+					val = strings.TrimSpace(val)
+					if val != "" {
+						if t.Name.Local == "user" {
+							id.User = val
+						} else {
+							id.Group = val
+						}
+					}
+				}
+				// DecodeElement consumes the matching EndElement.
+				depth--
+			}
+		case xml.EndElement:
+			depth--
+			if depth < 0 {
+				depth = 0
+			}
+		}
+	}
+
+	return id
+}
+
+// ensureManagedWafDirectories creates LiteControl's managed WAF directories and audit log file
+// with strict non-world-readable permissions and dynamic web server worker ownership.
+func ensureManagedWafDirectories(opts AdapterOptions, layout SharedWafLayout, worker WorkerIdentity) error {
+	layout = layout.normalized()
+	dirs := []struct {
+		path  string
+		mode  os.FileMode
+		chown bool
+	}{
+		{opts.hostPath(layout.BaseDir), 0o750, false},
+		{opts.hostPath(filepath.Join(layout.BaseDir, "base")), 0o750, false},
+		{opts.hostPath(filepath.Join(layout.BaseDir, "crs")), 0o750, false},
+		{opts.hostPath(layout.CRSUpstreamDir()), 0o750, false},
+		{opts.hostPath(filepath.Join(layout.BaseDir, "exclusions")), 0o750, false},
+		{opts.hostPath(filepath.Join(layout.BaseDir, "domains")), 0o750, false},
+		{opts.hostPath(layout.LogDir), 0o750, true},
+		{opts.hostPath(layout.VarLibDir), 0o770, true},
+		{opts.hostPath(layout.TmpDir()), 0o770, true},
+		{opts.hostPath(layout.DataDir()), 0o770, true},
+	}
+
+	for _, d := range dirs {
+		if err := os.MkdirAll(d.path, d.mode); err != nil {
+			return fmt.Errorf("mkdir %s: %w", d.path, err)
+		}
+		_ = os.Chmod(d.path, d.mode)
+		if d.chown {
+			_ = ChownWorker(d.path, worker)
+		}
+	}
+
+	// Ensure audit log file exists with strict non-world-readable permissions (0640).
+	auditHostPath := opts.hostPath(layout.AuditLogPath())
+	if _, err := os.Stat(auditHostPath); os.IsNotExist(err) {
+		f, err := os.OpenFile(auditHostPath, os.O_CREATE|os.O_WRONLY, 0o640)
+		if err != nil {
+			return fmt.Errorf("create audit log %s: %w", auditHostPath, err)
+		}
+		_ = f.Close()
+		_ = os.Chmod(auditHostPath, 0o640)
+		_ = ChownWorker(auditHostPath, worker)
+	}
+
+	return nil
+}
+
+// ensureWafLogrotateConfig writes `/etc/logrotate.d/litecontrol-waf` with size cap and worker ownership.
+func ensureWafLogrotateConfig(opts AdapterOptions, layout SharedWafLayout, worker WorkerIdentity) error {
+	logrotateDir := opts.hostPath("/etc/logrotate.d")
+	if err := os.MkdirAll(logrotateDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", logrotateDir, err)
+	}
+
+	content := fmt.Sprintf(`# Managed by LiteControl WAF — DO NOT EDIT MANUALLY
+%s {
+    daily
+    maxsize 50M
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0640 %s %s
+}
+`, layout.AuditLogPath(), worker.User, worker.Group)
+
+	target := filepath.Join(logrotateDir, "litecontrol-waf")
+	return writeFileAtomic(target, []byte(content), 0o644)
 }
 
 // ChownWorker applies ownership for the given worker identity when running as root on Linux.
