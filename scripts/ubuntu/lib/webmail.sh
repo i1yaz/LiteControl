@@ -59,7 +59,9 @@ EOF
     "host": "127.0.0.1",
     "port": 993,
     "type": 1,
+    "timeout": 300,
     "shortLogin": false,
+    "lowerLogin": true,
     "ssl": {
       "verify_peer": false,
       "verify_peer_name": false,
@@ -70,8 +72,13 @@ EOF
     "host": "127.0.0.1",
     "port": 465,
     "type": 1,
+    "timeout": 60,
     "shortLogin": false,
-    "auth": true,
+    "lowerLogin": true,
+    "useAuth": true,
+    "setSender": false,
+    "usePhpMail": false,
+    "authPlainLine": false,
     "ssl": {
       "verify_peer": false,
       "verify_peer_name": false,
@@ -82,9 +89,18 @@ EOF
     "host": "127.0.0.1",
     "port": 4190,
     "type": 0,
+    "timeout": 10,
     "shortLogin": false,
-    "enabled": false
-  }
+    "lowerLogin": true,
+    "enabled": false,
+    "authLiteral": true,
+    "ssl": {
+      "verify_peer": false,
+      "verify_peer_name": false,
+      "allow_self_signed": true
+    }
+  },
+  "whiteList": ""
 }
 EOF
 

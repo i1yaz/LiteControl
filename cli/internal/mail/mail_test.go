@@ -173,6 +173,11 @@ func TestRenderAllConfigsDovecot23And24(t *testing.T) {
 			if !strings.Contains(core, "ssl = required") || !strings.Contains(core, "login_trusted_networks = 127.0.0.1") {
 				t.Errorf("dovecot core missing ssl=required or login_trusted_networks")
 			}
+			for _, folder := range []string{"mailbox Drafts", "mailbox Sent", "mailbox Junk", "mailbox Trash", "mailbox Archive"} {
+				if !strings.Contains(core, folder) {
+					t.Errorf("dovecot core missing auto-subscribed %q", folder)
+				}
+			}
 			if series == Dovecot23 {
 				if _, ok := byPath["etc/dovecot/dovecot-sql.conf.ext"]; !ok {
 					t.Errorf("Dovecot 2.3 missing dovecot-sql.conf.ext")
