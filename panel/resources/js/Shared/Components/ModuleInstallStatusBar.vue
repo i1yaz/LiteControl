@@ -94,33 +94,37 @@ onUnmounted(() => {
 <template>
     <div
         v-if="status && moduleName"
-        class="w-full px-4 py-2 text-xs font-mono flex items-center justify-between gap-3 border-b"
-        :class="{
-            'bg-theme-warning-bg border-theme-warning-border text-theme-warning-text': status === 'installing',
-            'bg-theme-success-bg border-theme-success-border text-theme-success-text': status === 'installed',
-            'bg-theme-danger-bg border-theme-danger-border text-theme-danger-text': status === 'failed',
-        }"
+        class="sticky top-0 z-[45] w-full bg-theme-bg-header/95 backdrop-blur-md"
     >
-        <div class="flex items-center gap-2">
-            <svg v-if="status === 'installing'" class="w-3.5 h-3.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
-            <svg v-else-if="status === 'installed'" class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></svg>
-            <svg v-else class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg>
-            <span>
-                Module <strong>{{ moduleName }}</strong>:
-                <strong class="uppercase">{{ status }}</strong>
-                <span v-if="status === 'failed' && errorMessage" class="ml-2 opacity-90 break-all">
-                    — {{ errorMessage }}
-                </span>
-            </span>
-        </div>
-        <button
-            type="button"
-            @click="dismiss"
-            class="p-1 rounded-theme-sm hover:bg-theme-bg-surface/40 transition-colors cursor-pointer"
-            title="Dismiss"
-            aria-label="Dismiss"
+        <div
+            class="w-full px-4 py-2 text-xs font-mono flex items-center justify-between gap-3 border-b"
+            :class="{
+                'bg-theme-warning-bg border-theme-warning-border text-theme-warning-text': status === 'installing',
+                'bg-theme-success-bg border-theme-success-border text-theme-success-text': status === 'installed',
+                'bg-theme-danger-bg border-theme-danger-border text-theme-danger-text': status === 'failed',
+            }"
         >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-        </button>
+            <div class="flex items-center gap-2">
+                <svg v-if="status === 'installing'" class="w-3.5 h-3.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+                <svg v-else-if="status === 'installed'" class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></svg>
+                <svg v-else class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg>
+                <span>
+                    Module <strong>{{ moduleName }}</strong>:
+                    <strong class="uppercase">{{ status }}</strong>
+                    <span v-if="status === 'failed' && errorMessage" class="ml-2 opacity-90 break-all">
+                        — {{ errorMessage }}
+                    </span>
+                </span>
+            </div>
+            <button
+                type="button"
+                @click="dismiss"
+                class="p-1 rounded-theme-sm hover:bg-theme-bg-surface/40 transition-colors cursor-pointer"
+                title="Dismiss"
+                aria-label="Dismiss"
+            >
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            </button>
+        </div>
     </div>
 </template>

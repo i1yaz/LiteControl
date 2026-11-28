@@ -103,7 +103,6 @@ const handleUninstallClick = (mod: any) => {
             <UiAlert v-if="hasInFlight" variant="info">
                 Provisioning in progress for
                 <strong>{{ inFlightModules.map((m) => m.title || m.key).join(', ') || installingModule }}</strong>.
-                Status refreshes automatically every 5 seconds.
             </UiAlert>
         </div>
 

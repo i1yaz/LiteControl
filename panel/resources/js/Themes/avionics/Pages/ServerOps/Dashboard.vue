@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
 import { useDashboardMetrics } from '@domains/ServerOps/Composables/useDashboardMetrics';
+import QueueWorkerStatusBadge from '@shared/Components/QueueWorkerStatusBadge.vue';
 import {
     Cpu, HardDrive, Globe, Database, Package,
     Clock, Zap, Terminal, ArrowUpRight, Users
@@ -52,6 +53,7 @@ const {
             </div>
 
             <div class="flex items-center gap-3">
+                <QueueWorkerStatusBadge v-if="adminRole" />
                 <div class="flex items-center gap-2 px-3 py-1.5 rounded-theme-sm bg-theme-bg-surface border border-theme-border font-mono text-xs">
                     <span class="w-2 h-2 rounded-full bg-theme-success"></span>
                     <span class="text-theme-text-secondary">{{ __('HOST:') }}</span>

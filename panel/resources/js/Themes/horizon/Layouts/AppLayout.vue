@@ -6,6 +6,7 @@ import { useClickOutside } from '@shared/Composables/useClickOutside';
 import { useNavigation } from '@shared/Composables/useNavigation';
 import { useTheme } from '@shared/Composables/useTheme';
 import LocaleSwitcher from '@shared/Components/LocaleSwitcher.vue';
+import QueueWorkerAlertBar from '@shared/Components/QueueWorkerAlertBar.vue';
 import {
     LayoutDashboard, Users, Globe, Database, FolderTree,
     FileCode, Sliders, Server, Shield, Mail, Layers,
@@ -81,6 +82,9 @@ const logout = () => {
 
 <template>
     <div class="min-h-screen bg-theme-bg-main text-theme-text-primary flex flex-col font-sans selection:bg-theme-accent selection:text-theme-text-on-accent">
+        <!-- Queue Worker Down Alert Bar -->
+        <QueueWorkerAlertBar />
+
         <!-- Impersonation Notice Bar -->
         <div v-if="page.props.auth?.is_impersonating" class="bg-theme-warning-bg border-b border-theme-warning-border px-5 py-2 text-xs flex items-center justify-between text-theme-warning-text">
             <div class="flex items-center gap-2.5">

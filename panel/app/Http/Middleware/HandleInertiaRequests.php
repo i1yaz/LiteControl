@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Domains\PanelConfig\Queries\ThemeManager;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
+use App\Domains\ServerOps\Queries\QueueWorkerStatusQuery;
 use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
@@ -67,6 +68,9 @@ class HandleInertiaRequests extends Middleware
                 'dns' => false,
                 'ftp' => false,
             ],
+            'queue_worker' => fn () => ($user && $user->isAdmin())
+                ? app(QueueWorkerStatusQuery::class)->get()
+                : null,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

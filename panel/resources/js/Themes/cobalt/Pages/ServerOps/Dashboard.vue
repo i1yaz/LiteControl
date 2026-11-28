@@ -3,6 +3,7 @@ import { Head, Link } from '@inertiajs/vue3';
 import { useDashboardMetrics } from '@domains/ServerOps/Composables/useDashboardMetrics';
 import UiBadge from '@shared/Ui/UiBadge.vue';
 import UiButton from '@shared/Ui/UiButton.vue';
+import QueueWorkerStatusBadge from '@shared/Components/QueueWorkerStatusBadge.vue';
 import {
     Cpu, HardDrive, Globe, Database, Package,
     Clock, Zap, Server, ArrowUpRight, Users,
@@ -69,6 +70,7 @@ const sparklineBars = [20, 35, 28, 42, 50, 30, 22, 18, 26, 38, 48, 32];
 
             <!-- Page Actions -->
             <div class="flex flex-wrap items-center gap-2">
+                <QueueWorkerStatusBadge v-if="adminRole" />
                 <Link href="/domains">
                     <UiButton variant="primary" size="sm">
                         <Globe class="w-3.5 h-3.5" />

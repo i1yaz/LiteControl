@@ -4,6 +4,7 @@ import { useDashboardMetrics } from '@domains/ServerOps/Composables/useDashboard
 import UiCard from '@shared/Ui/UiCard.vue';
 import UiPageHeader from '@shared/Ui/UiPageHeader.vue';
 import UiStatCard from '@shared/Ui/UiStatCard.vue';
+import QueueWorkerStatusBadge from '@shared/Components/QueueWorkerStatusBadge.vue';
 import {
     Globe, Database, Package, Users
 } from '@lucide/vue';
@@ -43,7 +44,11 @@ const {
         <UiPageHeader
             :title="__('System Dashboard')"
             :subtitle="`Node ${hostname} (${serverIp}) // ${olsVersion}`"
-        />
+        >
+            <template #actions>
+                <QueueWorkerStatusBadge v-if="adminRole" />
+            </template>
+        </UiPageHeader>
 
         <!-- Primary Hardware Matrix -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
