@@ -109,10 +109,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'update'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.update');
     Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.destroy');
 
-    // PHP Management
-    Route::get('/php/ini', [PhpController::class, 'ini'])->middleware(['can:manage-php-settings', 'feature:php_settings'])->name('php.ini');
+    // PHP Management (Per-Domain MultiPHP Manager; global INI & Extensions are Admin-only)
     Route::get('/php/manager', [PhpController::class, 'manager'])->middleware(['can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:php_settings'])->name('php.manager');
-    Route::get('/php/extensions', [PhpController::class, 'extensions'])->middleware(['can:manage-php-settings', 'feature:php_settings'])->name('php.extensions');
 
     // MySQL Databases
     Route::get('/databases', [DatabaseController::class, 'index'])->middleware(['can:viewAny,App\Domains\Database\Models\Database', 'feature:databases'])->name('databases.index');
@@ -144,9 +142,11 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/email/dkim', [MailDkimController::class, 'store'])->middleware(['can:create,App\Domains\Mail\Models\MailDkimKey', 'feature:mail'])->name('email.dkim.store');
         Route::post('/email/dkim/{mailDkimKey}/verify', [MailDkimController::class, 'verify'])->middleware(['can:update,mailDkimKey', 'feature:mail,mailDkimKey'])->name('email.dkim.verify');
         Route::post('/email/dkim/domains/{mailDomain}/verify-dns', [MailDkimController::class, 'verifyDns'])->middleware(['can:update,mailDomain', 'feature:mail,mailDomain'])->name('email.dkim.verify-dns');
-        Route::get('/email/spam', [MailSpamFilterController::class, 'index'])->middleware(['can:viewAny,App\Domains\Mail\Models\MailDomain', 'feature:mail'])->name('email.spam.index');
-        Route::get('/email/spam-filter', [MailSpamFilterController::class, 'index'])->middleware(['can:viewAny,App\Domains\Mail\Models\MailDomain', 'feature:mail'])->name('email.spam-filter.index');
-        Route::put('/email/domains/{mailDomain}/spam-policy', [MailSpamFilterController::class, 'update'])->middleware(['can:update,mailDomain', 'feature:mail,mailDomain'])->name('email.domains.spam-policy.update');
+        Route::middleware('module:mail_filter')->group(function () {
+            Route::get('/email/spam', [MailSpamFilterController::class, 'index'])->middleware(['can:viewAny,App\Domains\Mail\Models\MailDomain', 'feature:mail'])->name('email.spam.index');
+            Route::get('/email/spam-filter', [MailSpamFilterController::class, 'index'])->middleware(['can:viewAny,App\Domains\Mail\Models\MailDomain', 'feature:mail'])->name('email.spam-filter.index');
+            Route::put('/email/domains/{mailDomain}/spam-policy', [MailSpamFilterController::class, 'update'])->middleware(['can:update,mailDomain', 'feature:mail,mailDomain'])->name('email.domains.spam-policy.update');
+        });
     });
 
     // FTP Management
@@ -189,12 +189,23 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/security/two-factor/confirm', [SecurityController::class, 'confirmTwoFactor'])->name('security.two-factor.confirm');
     Route::post('/security/two-factor/toggle', [SecurityController::class, 'toggleTwoFactor'])->name('security.two-factor.toggle');
 
-    // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy + TeamPermission::SecurityManage)
-    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.show');
-    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.update');
-    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.logs');
-    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.store');
-    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.destroy');
+    // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy + TeamPermission::SecurityManage + modsecurity module)
+    Route::middleware('module:modsecurity')->group(function () {
+        Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.show');
+        Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.update');
+        Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.logs');
+        Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.store');
+        Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.destroy');
+    });
+
+    // DNS Zones & Records (Tenant-scoped via DnsZoneAuthorizer against Domain::visibleTo(); requires dns module)
+    Route::middleware('module:dns')->group(function () {
+        Route::get('/dns/zones', [PdnsZoneController::class, 'index'])->middleware(['can:manage-dns-zones', 'feature:dns'])->name('dns.zones.index');
+        Route::get('/dns/zones/{zone}/records', [PdnsRecordController::class, 'show'])->where('zone', '[^/]+')->middleware('can:manage-dns-zones')->name('dns.zones.records.show');
+        Route::patch('/dns/zones/{zone}/records', [PdnsRecordController::class, 'updateRrsets'])->where('zone', '[^/]+')->middleware('can:manage-dns-zones')->name('dns.zones.records.patch');
+        Route::put('/dns/zones/{zone}/soa', [PdnsRecordController::class, 'updateSoa'])->where('zone', '[^/]+')->middleware('can:manage-dns-zones')->name('dns.zones.soa.update');
+        Route::get('/dns/zones/{zone}/export', [PdnsZoneController::class, 'export'])->where('zone', '[^/]+')->middleware('can:manage-dns-zones')->name('dns.zones.export');
+    });
 
     // Source Control — Settings, GitHub App Manifest & Setup Flow
     Route::get('/settings/source-control', [SourceControlController::class, 'index'])
@@ -256,13 +267,15 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/resellers/acl-profiles', [ResellerController::class, 'storeAclProfile'])->name('resellers.acl-profiles.store');
         Route::put('/resellers/acl-profiles/{profile}', [ResellerController::class, 'updateAclProfile'])->name('resellers.acl-profiles.update');
 
-        // Admin PHP Actions
-        Route::post('/php/ini', [PhpController::class, 'updateIni'])->name('php.ini.update');
-        Route::get('/php/ini/raw', [PhpController::class, 'rawIni'])->name('php.ini.raw');
-        Route::post('/php/ini/raw', [PhpController::class, 'updateRawIni'])->name('php.ini.raw.update');
-        Route::post('/php/extensions/install', [PhpController::class, 'installExtension'])->name('php.extensions.install');
-        Route::post('/php/extensions/uninstall', [PhpController::class, 'uninstallExtension'])->name('php.extensions.uninstall');
-        Route::get('/php/versions', [PhpController::class, 'versions'])->name('php.versions');
+        // Admin PHP Actions (Global server-wide lsphp INI, extensions & versions)
+        Route::get('/php/ini', [PhpController::class, 'ini'])->middleware('can:manage-php-runtime')->name('php.ini');
+        Route::post('/php/ini', [PhpController::class, 'updateIni'])->middleware('can:manage-php-runtime')->name('php.ini.update');
+        Route::get('/php/ini/raw', [PhpController::class, 'rawIni'])->middleware('can:manage-php-runtime')->name('php.ini.raw');
+        Route::post('/php/ini/raw', [PhpController::class, 'updateRawIni'])->middleware('can:manage-php-runtime')->name('php.ini.raw.update');
+        Route::get('/php/extensions', [PhpController::class, 'extensions'])->middleware('can:manage-php-runtime')->name('php.extensions');
+        Route::post('/php/extensions/install', [PhpController::class, 'installExtension'])->middleware('can:manage-php-runtime')->name('php.extensions.install');
+        Route::post('/php/extensions/uninstall', [PhpController::class, 'uninstallExtension'])->middleware('can:manage-php-runtime')->name('php.extensions.uninstall');
+        Route::get('/php/versions', [PhpController::class, 'versions'])->middleware('can:manage-php-runtime')->name('php.versions');
         Route::post('/php/versions/install', [PhpController::class, 'installVersion'])->name('php.versions.install');
         Route::get('/php/versions/install-status', [PhpController::class, 'installStatus'])->name('php.versions.install-status');
         Route::post('/php/versions/install-status/dismiss', [PhpController::class, 'dismissInstallStatus'])->name('php.versions.install-status.dismiss');
@@ -331,18 +344,13 @@ Route::middleware(['auth', 'active'])->group(function () {
                 ->where(['ip' => '[^/]+', 'nameserver' => '[^/]+'])
                 ->name('dns.autoprimaries.destroy');
 
-            // PowerDNS Zone Manager & Record Editor
-            Route::get('/dns/zones', [PdnsZoneController::class, 'index'])->name('dns.zones.index');
+            // PowerDNS Zone Lifecycle & Mode Operations (Admin Only)
             Route::post('/dns/zones', [PdnsZoneController::class, 'store'])->name('dns.zones.store');
-            Route::get('/dns/zones/{zone}/records', [PdnsRecordController::class, 'show'])->where('zone', '[^/]+')->name('dns.zones.records.show');
-            Route::patch('/dns/zones/{zone}/records', [PdnsRecordController::class, 'updateRrsets'])->where('zone', '[^/]+')->name('dns.zones.records.patch');
-            Route::put('/dns/zones/{zone}/soa', [PdnsRecordController::class, 'updateSoa'])->where('zone', '[^/]+')->name('dns.zones.soa.update');
             Route::put('/dns/zones/{zone}/mode', [PdnsZoneModeController::class, 'updateMode'])->where('zone', '[^/]+')->name('dns.zones.mode.update');
             Route::put('/dns/zones/{zone}/notify', [PdnsZoneModeController::class, 'notify'])->where('zone', '[^/]+')->name('dns.zones.notify');
             Route::put('/dns/zones/{zone}/axfr-retrieve', [PdnsZoneModeController::class, 'axfrRetrieve'])->where('zone', '[^/]+')->name('dns.zones.axfr-retrieve');
             Route::put('/dns/zones/{zone}/rectify', [PdnsZoneModeController::class, 'rectify'])->where('zone', '[^/]+')->name('dns.zones.rectify');
             Route::put('/dns/zones/{zone}/cache/flush', [PdnsZoneModeController::class, 'flushCache'])->where('zone', '[^/]+')->name('dns.zones.cache.flush');
-            Route::get('/dns/zones/{zone}/export', [PdnsZoneController::class, 'export'])->where('zone', '[^/]+')->name('dns.zones.export');
             Route::delete('/dns/zones/{zone}', [PdnsZoneController::class, 'destroy'])->where('zone', '[^/]+')->name('dns.zones.destroy');
 
             // PowerDNS Default Nameservers & Zone Templates

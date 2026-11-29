@@ -15,7 +15,15 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    activeModules: {
+        type: Object,
+        default: () => ({}),
+    },
 });
+
+const isFeatureModuleInactive = (feat: { required_module?: string | null }) => {
+    return Boolean(feat.required_module) && !props.activeModules?.[feat.required_module as string];
+};
 
 const buildDefaultFeatures = () => {
     const map = {};
@@ -282,14 +290,23 @@ const deletePackage = async (id, name, usersCount) => {
                         <label
                             v-for="feat in availableFeatures"
                             :key="feat.key"
-                            class="flex items-center gap-2 p-2 rounded-theme-md bg-theme-bg-surface border border-theme-border-subtle cursor-pointer text-xs text-theme-text-primary"
+                            class="flex items-center justify-between gap-2 p-2 rounded-theme-md bg-theme-bg-surface border border-theme-border-subtle cursor-pointer text-xs text-theme-text-primary"
                         >
-                            <input
-                                v-model="form.features[feat.key]"
-                                type="checkbox"
-                                class="rounded border-theme-border text-theme-accent focus:ring-theme-accent"
-                            />
-                            <span>{{ feat.label }}</span>
+                            <span class="flex items-center gap-2 min-w-0">
+                                <input
+                                    v-model="form.features[feat.key]"
+                                    type="checkbox"
+                                    class="rounded border-theme-border text-theme-accent focus:ring-theme-accent shrink-0"
+                                />
+                                <span class="truncate">{{ feat.label }}</span>
+                            </span>
+                            <span
+                                v-if="isFeatureModuleInactive(feat)"
+                                class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium bg-theme-bg-hover text-theme-text-muted border border-theme-border-subtle"
+                                :title="__('Requires optional module to be installed')"
+                            >
+                                {{ __('Module inactive') }}
+                            </span>
                         </label>
                     </div>
                 </div>

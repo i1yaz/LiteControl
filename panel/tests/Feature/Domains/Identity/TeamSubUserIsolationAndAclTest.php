@@ -120,13 +120,17 @@ it('allows Web team member to view and manage parent domains and deploy when ena
     $membership = createTeamCollaborator($owner, TeamRole::Web, 'web-collab@example.test');
     $member = $membership->memberUser;
 
-    // Allowed: Domains, Deploy, SSL, WAF, PHP, File Manager
+    // Allowed: Domains, Deploy, SSL, WAF, MultiPHP Manager, File Manager
     $this->actingAs($member)->get('/domains')->assertOk();
     $this->actingAs($member)->get("/domains/{$domain->id}/deploy")->assertOk();
     $this->actingAs($member)->get('/security/ssl')->assertOk();
     $this->actingAs($member)->get("/domains/{$domain->id}/waf")->assertOk();
-    $this->actingAs($member)->get('/php/ini')->assertOk();
+    $this->actingAs($member)->get('/php/manager')->assertOk();
     $this->actingAs($member)->get('/files')->assertOk();
+
+    // Global PHP INI & Extensions are strictly Admin-only
+    $this->actingAs($member)->get('/php/ini')->assertForbidden();
+    $this->actingAs($member)->get('/php/extensions')->assertForbidden();
 
     // Denied (403): Databases, Mail, Backups
     $this->actingAs($member)->get('/databases')->assertForbidden();

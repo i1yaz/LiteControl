@@ -55,6 +55,9 @@ it('renders mail stack module props with status, dependencies, ram, and webmail 
     $moduleMock->shouldReceive('getModuleStatus')
         ->with('ftp')
         ->andReturn(['installed' => false, 'status' => 'not_installed']);
+    $moduleMock->shouldReceive('getModuleStatus')
+        ->andReturn(['installed' => false, 'status' => 'not_installed'])
+        ->byDefault();
     $this->app->instance(ModuleDriverInterface::class, $moduleMock);
 
     $serverMock = Mockery::mock(ServerDriverInterface::class);

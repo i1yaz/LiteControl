@@ -17,6 +17,7 @@ it('shares active_modules.mail_core, dns, and ftp as false when inactive', funct
     $mock->shouldReceive('isActive')->with('mail_core')->andReturn(false);
     $mock->shouldReceive('isActive')->with('dns')->andReturn(false);
     $mock->shouldReceive('isActive')->with('ftp')->andReturn(false);
+    $mock->shouldReceive('isActive')->andReturn(false)->byDefault();
 
     $this->actingAs($user)
         ->get('/dashboard')
@@ -35,6 +36,7 @@ it('shares active_modules.mail_core, dns, and ftp as true when active', function
     $mock->shouldReceive('isActive')->with('mail_core')->andReturn(true);
     $mock->shouldReceive('isActive')->with('dns')->andReturn(true);
     $mock->shouldReceive('isActive')->with('ftp')->andReturn(true);
+    $mock->shouldReceive('isActive')->andReturn(false)->byDefault();
 
     $this->actingAs($user)
         ->get('/dashboard')
@@ -53,6 +55,7 @@ it('does not clobber shared active_modules on the /modules manager page', functi
     $mock->shouldReceive('isActive')->with('mail_core')->andReturn(true);
     $mock->shouldReceive('isActive')->with('dns')->andReturn(false);
     $mock->shouldReceive('isActive')->with('ftp')->andReturn(false);
+    $mock->shouldReceive('isActive')->andReturn(false)->byDefault();
 
     $this->actingAs($user)
         ->get('/modules')

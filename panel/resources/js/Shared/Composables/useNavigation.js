@@ -21,6 +21,9 @@ export function useNavigation() {
     const hasResellerPermission = (permissionKey) => {
         if (!permissionKey) return true;
         if (isAdmin.value) return true;
+        if (Array.isArray(permissionKey)) {
+            return permissionKey.some((key) => Boolean(resellerPermissions.value?.[key]));
+        }
         return Boolean(resellerPermissions.value?.[permissionKey]);
     };
     const hasTeamPermission = (permissionKey) => {

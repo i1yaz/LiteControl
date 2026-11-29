@@ -196,9 +196,10 @@ class DomainServiceProvider extends ServiceProvider
         Gate::define('manage-php-runtime', fn (User $user): bool => $user->isAdmin());
         Gate::define('manage-modules', fn (User $user): bool => $user->isAdmin());
         Gate::define('manage-mail-server', fn (User $user): bool => $user->isAdmin());
+        Gate::define('manage-dns-admin', fn (User $user): bool => $user->isAdmin());
         Gate::define('access-phpmyadmin-sso', fn (User $user): bool => $user->isAdmin());
         Gate::define('manage-files', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::FilesManage));
-        Gate::define('manage-php-settings', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::DomainsManage));
+        Gate::define('manage-dns-zones', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::DomainsManage));
         Gate::define('manage-security', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::SecurityManage));
     }
 }

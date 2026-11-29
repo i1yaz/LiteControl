@@ -12,6 +12,7 @@ use App\Domains\Identity\Actions\ReassignResellerUsersAction;
 use App\Domains\Identity\Actions\UpsertResellerProfileAction;
 use App\Domains\Identity\Enums\UserRole;
 use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +26,7 @@ class ResellerController extends Controller
 {
     public function __construct(
         private readonly ResellerPoolGate $poolGate,
+        private readonly ModuleRegistryQueryInterface $moduleRegistry,
     ) {}
 
     public function index(): Response
@@ -75,12 +77,21 @@ class ResellerController extends Controller
             ->orderBy('id')
             ->get();
 
+        $activeModules = [];
+        foreach (PanelFeature::cases() as $feature) {
+            $moduleKey = $feature->requiredModule();
+            if ($moduleKey !== null && ! array_key_exists($moduleKey, $activeModules)) {
+                $activeModules[$moduleKey] = $this->moduleRegistry->isActive($moduleKey);
+            }
+        }
+
         return Inertia::render('Identity/Resellers/Index', [
             'resellers' => $resellers,
             'eligibleUsers' => $eligibleUsers,
             'aclProfiles' => $aclProfiles,
             'permissionCatalog' => ResellerPermission::catalog(),
             'featureCatalog' => PanelFeature::catalog(),
+            'activeModules' => $activeModules,
         ]);
     }
 

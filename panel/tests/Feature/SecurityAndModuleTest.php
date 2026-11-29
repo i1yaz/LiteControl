@@ -273,7 +273,7 @@ class SecurityAndModuleTest extends TestCase
             ->andReturn(['installed' => false, 'status' => 'not_installed']);
         $mock->shouldReceive('getModuleStatus')
             ->with('modsecurity')
-            ->once()
+            ->atLeast()->once()
             ->andReturn(['installed' => true, 'state' => 'not_installed']);
 
         $res = $this->actingAs($admin)->get('/security/modsecurity');
@@ -295,7 +295,7 @@ class SecurityAndModuleTest extends TestCase
             ->andReturn(['installed' => false, 'status' => 'not_installed']);
         $mock->shouldReceive('getModuleStatus')
             ->with('modsecurity')
-            ->once()
+            ->atLeast()->once()
             ->andReturn(['installed' => true, 'status' => 'active']);
 
         $res = $this->actingAs($admin)->get('/security/modsecurity');
@@ -317,7 +317,7 @@ class SecurityAndModuleTest extends TestCase
             ->andReturn(['installed' => false, 'status' => 'not_installed']);
         $mock->shouldReceive('getModuleStatus')
             ->with('imunifyav')
-            ->once()
+            ->atLeast()->once()
             ->andReturn(['installed' => true, 'status' => 'active']);
         $mock->shouldReceive('getModuleInstallLog')
             ->with('imunifyav')

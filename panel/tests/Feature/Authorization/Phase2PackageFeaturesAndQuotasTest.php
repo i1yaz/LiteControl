@@ -403,25 +403,21 @@ it('prevents deleting a package that still has assigned users via action, HTTP, 
     expect(Package::find($pkg->id))->not->toBeNull();
 });
 
-it('dispatches SyncUserPackageCapabilitiesJob on OS-backed feature revocation and preserves users.ssh_public_key in DB', function (): void {
+it('dispatches SyncUserPackageCapabilitiesJob on OS-backed feature revocation and suspends active FTP accounts', function (): void {
     Bus::fake([SyncUserPackageCapabilitiesJob::class]);
 
     $fullFeatures = PanelFeature::allEnabled();
     $pkg = p2Package('OsEnabled', features: $fullFeatures);
     $restrictedPkg = p2Package('OsRestricted', features: array_merge($fullFeatures, [
-        PanelFeature::SshAccess->value => false,
         PanelFeature::Ftp->value => false,
     ]));
 
     $user = p2User('user', package: $pkg);
-    $user->update(['ssh_public_key' => 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host']);
-
     $admin = p2User('admin');
 
-    // 1. Revoking SSH + Cron on package update dispatches SyncUserPackageCapabilitiesJob
+    // 1. Revoking FTP on package update dispatches SyncUserPackageCapabilitiesJob
     $updatedFeatures = $fullFeatures;
-    $updatedFeatures[PanelFeature::SshAccess->value] = false;
-    $updatedFeatures[PanelFeature::Cron->value] = false;
+    $updatedFeatures[PanelFeature::Ftp->value] = false;
 
     (new UpdatePackageAction)->handle(
         package: $pkg,
@@ -434,11 +430,12 @@ it('dispatches SyncUserPackageCapabilitiesJob on OS-backed feature revocation an
 
     Bus::assertDispatched(SyncUserPackageCapabilitiesJob::class, function (SyncUserPackageCapabilitiesJob $job) use ($user): bool {
         return $job->userId === $user->id
-            && in_array(PanelFeature::SshAccess->value, $job->revokedFeatures, true)
-            && in_array(PanelFeature::Cron->value, $job->revokedFeatures, true);
+            && in_array(PanelFeature::Ftp->value, $job->revokedFeatures, true);
     });
 
     // 2. Reassigning user to a package without FTP dispatches SyncUserPackageCapabilitiesJob
+    $pkgWithFtp = p2Package('OsEnabled2', features: $fullFeatures);
+    $user->update(['package_id' => $pkgWithFtp->id]);
     Bus::fake([SyncUserPackageCapabilitiesJob::class]);
     $userDriver = Mockery::mock(UserDriverInterface::class);
     $userDriver->shouldReceive('updateQuota')->once()->andReturn(['status' => 'success']);
@@ -455,7 +452,7 @@ it('dispatches SyncUserPackageCapabilitiesJob on OS-backed feature revocation an
             && in_array(PanelFeature::Ftp->value, $job->revokedFeatures, true);
     });
 
-    // 3. Running SyncUserPackageCapabilitiesJob clears OS SSH key & suspends FTP without wiping users.ssh_public_key
+    // 3. Running SyncUserPackageCapabilitiesJob suspends active FTP accounts
     $domain = p2Domain($user, 'ftptest.example.test');
     $ftp = FtpAccount::forceCreate([
         'user_id' => $user->id,
@@ -469,20 +466,11 @@ it('dispatches SyncUserPackageCapabilitiesJob on OS-backed feature revocation an
         'status' => 'active',
     ]);
 
-    $syncDriver = Mockery::mock(UserDriverInterface::class);
-    $syncDriver->shouldReceive('updateSshKey')
-        ->once()
-        ->withArgs(fn (LinuxUsername $u, ?string $key): bool => $u->value === $user->username && $key === null)
-        ->andReturn(['status' => 'success']);
-
     (new SyncUserPackageCapabilitiesJob($user->id, [
-        PanelFeature::SshAccess->value,
         PanelFeature::Ftp->value,
-        PanelFeature::Cron->value,
-    ]))->handle($syncDriver);
+    ]))->handle();
 
-    expect($user->fresh()->ssh_public_key)->toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host')
-        ->and($ftp->fresh()->status)->toBe('suspended');
+    expect($ftp->fresh()->status)->toBe('suspended');
 });
 
 it('exposes auth.features in shared Inertia props and ownerFeatures on domain management pages', function (): void {

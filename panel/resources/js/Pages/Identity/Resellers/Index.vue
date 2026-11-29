@@ -54,8 +54,13 @@ const props = defineProps<{
     eligibleUsers: Array<{ id: number; username: string; name: string; email: string }>;
     aclProfiles: AclProfileItem[];
     permissionCatalog: Array<{ key: string; label: string; group: string }>;
-    featureCatalog: Array<{ key: string; label: string; os_backed: boolean; default: boolean }>;
+    featureCatalog: Array<{ key: string; label: string; os_backed: boolean; default: boolean; required_module?: string | null }>;
+    activeModules?: Record<string, boolean>;
 }>();
+
+const isFeatureModuleInactive = (feat: { required_module?: string | null }) => {
+    return Boolean(feat.required_module) && !props.activeModules?.[feat.required_module as string];
+};
 
 const activeTab = ref<'resellers' | 'acl'>('resellers');
 
@@ -427,9 +432,15 @@ const formatLimit = (value: number | null | undefined, suffix = ''): string => {
                             <input
                                 v-model="profileForm.allowed_features[feat.key]"
                                 type="checkbox"
-                                class="rounded"
+                                class="rounded shrink-0"
                             />
-                            <span>{{ feat.label }}</span>
+                            <span class="truncate">{{ feat.label }}</span>
+                            <span
+                                v-if="isFeatureModuleInactive(feat)"
+                                class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium bg-theme-bg-hover text-theme-text-muted border border-theme-border-subtle"
+                            >
+                                Module inactive
+                            </span>
                         </label>
                     </div>
                 </div>

@@ -376,7 +376,7 @@ it('enforces package ownership scoping, scoped names, allowed_features ceiling, 
         'max_email_accounts' => 2,
     ])->assertForbidden();
 
-    // Reseller cannot enable a feature outside allowed_features ceiling (e.g. ssh_access)
+    // Reseller cannot enable a feature outside allowed_features ceiling (e.g. dns)
     expect(fn () => $createPkg->handle(
         name: new PackageName('TooMuchFeature'),
         quotas: ResourceQuotas::fromArray([
@@ -390,7 +390,7 @@ it('enforces package ownership scoping, scoped names, allowed_features ceiling, 
         ]),
         actorId: $resellerA->id,
         ipAddress: '127.0.0.1',
-        features: [PanelFeature::Domains->value => true, PanelFeature::SshAccess->value => true],
+        features: [PanelFeature::Domains->value => true, PanelFeature::Dns->value => true],
         actor: $resellerA,
     ))->toThrow(ValidationException::class);
 

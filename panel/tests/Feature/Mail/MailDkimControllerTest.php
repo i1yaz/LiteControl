@@ -69,6 +69,7 @@ it('renders Mail/Dkim/Index scoped to tenant, omits private_key_path, and return
     $mockRegistry->shouldReceive('isActive')->with('dns')->andReturn(false);
     $mockRegistry->shouldReceive('isActive')->with('mail_core')->andReturn(true);
     $mockRegistry->shouldReceive('isActive')->with('ftp')->andReturn(false);
+    $mockRegistry->shouldReceive('isActive')->andReturn(false)->byDefault();
     $this->app->instance(ModuleRegistryQueryInterface::class, $mockRegistry);
 
     $this->actingAs($tenantA)
@@ -110,6 +111,7 @@ it('exposes powerdns_active = true when powerdns module is active', function ():
     $mockRegistry->shouldReceive('isActive')->with('dns')->andReturn(true);
     $mockRegistry->shouldReceive('isActive')->with('mail_core')->andReturn(true);
     $mockRegistry->shouldReceive('isActive')->with('ftp')->andReturn(false);
+    $mockRegistry->shouldReceive('isActive')->andReturn(false)->byDefault();
     $this->app->instance(ModuleRegistryQueryInterface::class, $mockRegistry);
 
     $this->actingAs($tenant)
@@ -191,6 +193,7 @@ it('populates Mail Host (IPv4) A record with the resolved server IPv4 address', 
     $mockRegistry->shouldReceive('isActive')->with('dns')->andReturn(false);
     $mockRegistry->shouldReceive('isActive')->with('mail_core')->andReturn(true);
     $mockRegistry->shouldReceive('isActive')->with('ftp')->andReturn(false);
+    $mockRegistry->shouldReceive('isActive')->andReturn(false)->byDefault();
     $this->app->instance(ModuleRegistryQueryInterface::class, $mockRegistry);
 
     $mockServerDriver = Mockery::mock(ServerDriverInterface::class);

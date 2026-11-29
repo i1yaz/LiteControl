@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Dns;
 
+use App\Domains\Dns\Services\DnsZoneAuthorizer;
 use App\Domains\Dns\ValueObjects\RecordNormalizer;
 use App\Domains\Dns\ValueObjects\RecordValidator;
 use App\Domains\Dns\ValueObjects\RrsetPayloadBuilder;
+use App\Domains\Identity\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -14,7 +16,12 @@ class UpdateZoneRrsetsRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) $this->user()?->isAdmin();
+        $user = $this->user();
+        if (! $user instanceof User) {
+            return false;
+        }
+
+        return app(DnsZoneAuthorizer::class)->canMutateZone($user, (string) $this->route('zone', ''));
     }
 
     /**

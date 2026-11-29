@@ -8,20 +8,15 @@ enum PanelFeature: string
 {
     case Domains = 'domains';
     case AtomicDeployment = 'atomic_deployment';
-    case SshAccess = 'ssh_access';
-    case WebTerminal = 'web_terminal';
     case Ftp = 'ftp';
     case FileManager = 'file_manager';
     case Databases = 'databases';
     case Backups = 'backups';
     case Dns = 'dns';
-    case Cron = 'cron';
     case Ssl = 'ssl';
     case PhpSettings = 'php_settings';
     case Waf = 'waf';
     case Mail = 'mail';
-    case Smtp = 'smtp';
-    case ApiTokens = 'api_tokens';
 
     /**
      * Sensible default feature flags for standard hosting packages.
@@ -33,20 +28,15 @@ enum PanelFeature: string
         return [
             self::Domains->value => true,
             self::AtomicDeployment->value => true,
-            self::SshAccess->value => false,
-            self::WebTerminal->value => false,
             self::Ftp->value => true,
             self::FileManager->value => true,
             self::Databases->value => true,
             self::Backups->value => true,
             self::Dns->value => false,
-            self::Cron->value => true,
             self::Ssl->value => true,
             self::PhpSettings->value => true,
             self::Waf->value => true,
             self::Mail->value => true,
-            self::Smtp->value => true,
-            self::ApiTokens->value => false,
         ];
     }
 
@@ -88,10 +78,22 @@ enum PanelFeature: string
     public static function osBacked(): array
     {
         return [
-            self::SshAccess,
             self::Ftp,
-            self::Cron,
         ];
+    }
+
+    /**
+     * Optional on-demand module key required for this feature to function, or null for core features.
+     */
+    public function requiredModule(): ?string
+    {
+        return match ($this) {
+            self::Ftp => 'ftp',
+            self::Dns => 'dns',
+            self::Mail => 'mail_core',
+            self::Waf => 'modsecurity',
+            default => null,
+        };
     }
 
     /**
@@ -124,27 +126,22 @@ enum PanelFeature: string
         return match ($this) {
             self::Domains => 'Domains & Subdomains',
             self::AtomicDeployment => 'Atomic Deployment',
-            self::SshAccess => 'SSH Access',
-            self::WebTerminal => 'Web Terminal',
             self::Ftp => 'FTP Accounts',
             self::FileManager => 'File Manager',
             self::Databases => 'MySQL Databases',
             self::Backups => 'Backups & Snapshots',
             self::Dns => 'DNS Management',
-            self::Cron => 'Cron Jobs',
             self::Ssl => 'SSL Certificates',
             self::PhpSettings => 'PHP Settings',
             self::Waf => 'Per-Domain WAF',
             self::Mail => 'Mail Accounts',
-            self::Smtp => 'SMTP Relay / Outbound',
-            self::ApiTokens => 'API Tokens',
         };
     }
 
     /**
      * Structured metadata list for UI forms.
      *
-     * @return list<array{key: string, label: string, os_backed: bool, default: bool}>
+     * @return list<array{key: string, label: string, os_backed: bool, default: bool, required_module: ?string}>
      */
     public static function catalog(): array
     {
@@ -157,6 +154,7 @@ enum PanelFeature: string
                 'label' => $case->label(),
                 'os_backed' => in_array($case, $osBacked, true),
                 'default' => $defaults[$case->value] ?? false,
+                'required_module' => $case->requiredModule(),
             ],
             self::cases(),
         );

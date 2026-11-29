@@ -36,6 +36,8 @@ class PhpController extends Controller
      */
     public function ini(Request $request): Response
     {
+        Gate::authorize('manage-php-runtime');
+
         $version = $request->input('version', '83');
 
         try {
@@ -173,6 +175,8 @@ class PhpController extends Controller
      */
     public function extensions(Request $request): Response
     {
+        Gate::authorize('manage-php-runtime');
+
         $version = $request->input('version', '83');
 
         try {

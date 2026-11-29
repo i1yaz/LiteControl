@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-it('renders Mail/Spam/Index with filter_active = false gating when mail_filter is inactive', function (): void {
+it('redirects non-admins to dashboard when mail_filter module is inactive', function (): void {
     $tenant = User::factory()->create(['username' => 'spaminactive', 'role' => 'user']);
 
     MailDomain::forceCreate([
@@ -37,15 +37,8 @@ it('renders Mail/Spam/Index with filter_active = false gating when mail_filter i
 
     $this->actingAs($tenant)
         ->get('/email/spam')
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('Mail/Spam/Index')
-            ->where('filter_active', false)
-            ->where('clamav_active', false)
-            ->where('can_manage_modules', false)
-            ->has('domains', 1)
-            ->where('selected_domain.domain', 'inactive-filter.org')
-        );
+        ->assertRedirect(route('dashboard'))
+        ->assertSessionHas('warning');
 });
 
 it('scopes Mail/Spam/Index domains to the authenticated tenant and selects domain by query param', function (): void {

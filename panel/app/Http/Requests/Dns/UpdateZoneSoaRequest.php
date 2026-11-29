@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Dns;
 
+use App\Domains\Dns\Services\DnsZoneAuthorizer;
 use App\Domains\Dns\ValueObjects\RecordValidator;
 use App\Domains\Dns\ValueObjects\UpdateZoneSoaPayload;
+use App\Domains\Identity\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateZoneSoaRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) $this->user()?->isAdmin();
+        $user = $this->user();
+        if (! $user instanceof User) {
+            return false;
+        }
+
+        return app(DnsZoneAuthorizer::class)->canMutateZone($user, (string) $this->route('zone', ''));
     }
 
     /**

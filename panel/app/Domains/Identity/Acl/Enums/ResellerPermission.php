@@ -28,6 +28,7 @@ enum ResellerPermission: string
     case DatabasesManage = 'databases.manage';
     case BackupsManage = 'backups.manage';
     case MailManage = 'mail.manage';
+    case DnsManage = 'dns.manage';
 
     public function label(): string
     {
@@ -47,6 +48,7 @@ enum ResellerPermission: string
             self::DatabasesManage => 'Manage Child Databases',
             self::BackupsManage => 'Manage Child Backups',
             self::MailManage => 'Manage Child Mail Services',
+            self::DnsManage => 'Manage Child DNS Zones',
         };
     }
 
@@ -67,7 +69,8 @@ enum ResellerPermission: string
             self::PackagesAssign => 'Packages',
             self::DatabasesManage,
             self::BackupsManage,
-            self::MailManage => 'Services',
+            self::MailManage,
+            self::DnsManage => 'Services',
         };
     }
 
@@ -89,6 +92,7 @@ enum ResellerPermission: string
             self::DatabasesManage->value,
             self::BackupsManage->value,
             self::MailManage->value,
+            self::DnsManage->value,
         ];
     }
 

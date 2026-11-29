@@ -9,6 +9,7 @@ use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\HostingPlans\ValueObjects\PackageName;
 use App\Domains\HostingPlans\ValueObjects\ResourceQuotas;
+use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use App\Http\Controllers\Controller;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
@@ -23,6 +24,7 @@ class PackageController extends Controller
         private readonly CreatePackageAction $createPackage,
         private readonly UpdatePackageAction $updatePackage,
         private readonly DeletePackageAction $deletePackage,
+        private readonly ModuleRegistryQueryInterface $moduleRegistry,
     ) {}
 
     /**
@@ -33,9 +35,18 @@ class PackageController extends Controller
         $actor = $request->user();
         $packages = Package::visibleTo($actor)->withCount('users')->latest()->get();
 
+        $activeModules = [];
+        foreach (PanelFeature::cases() as $feature) {
+            $moduleKey = $feature->requiredModule();
+            if ($moduleKey !== null && ! array_key_exists($moduleKey, $activeModules)) {
+                $activeModules[$moduleKey] = $this->moduleRegistry->isActive($moduleKey);
+            }
+        }
+
         return Inertia::render('HostingPlans/Index', [
             'packages' => $packages,
             'availableFeatures' => PanelFeature::catalog(),
+            'activeModules' => $activeModules,
             'canManagePackages' => $actor->can('create', Package::class),
         ]);
     }

@@ -13,11 +13,13 @@ use App\Domains\Dns\Queries\ListAutoprimariesQuery;
 use App\Domains\Dns\Queries\ListDnsZoneTemplatesQuery;
 use App\Domains\Dns\Queries\ListPdnsZonesQuery;
 use App\Domains\Dns\Queries\SearchPdnsDataQuery;
+use App\Domains\Dns\Services\DnsZoneAuthorizer;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dns\CreatePdnsZoneRequest;
 use App\Http\Requests\Dns\DeletePdnsZoneRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
@@ -25,6 +27,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PdnsZoneController extends Controller
 {
+    public function __construct(
+        private readonly DnsZoneAuthorizer $zoneAuthorizer,
+    ) {}
+
     /**
      * Render the PowerDNS Zone Manager page with zone list and optional cross-zone search results.
      */
@@ -35,6 +41,8 @@ class PdnsZoneController extends Controller
         ListDnsZoneTemplatesQuery $listTemplatesQuery,
         ListAutoprimariesQuery $listAutoprimariesQuery,
     ): Response {
+        $actor = $request->user();
+        $isDnsAdmin = Gate::forUser($actor)->allows('manage-dns-admin');
         $setting = PdnsSetting::current();
         $searchQuery = trim((string) $request->query('q', ''));
 
@@ -44,16 +52,19 @@ class PdnsZoneController extends Controller
         $apiError = null;
 
         try {
-            $zones = $listZonesQuery->handle();
+            $zones = $this->zoneAuthorizer->filterVisibleZones($actor, $listZonesQuery->handle());
 
             if ($searchQuery !== '') {
-                $searchResults = $searchDataQuery->handle($searchQuery, 100);
+                $searchResults = $this->zoneAuthorizer->filterSearchResults(
+                    $actor,
+                    $searchDataQuery->handle($searchQuery, 100),
+                );
             }
         } catch (PowerDnsException $e) {
             $apiError = $e->getMessage();
         }
 
-        if ($apiError === null) {
+        if ($isDnsAdmin && $apiError === null) {
             try {
                 $autoprimaries = $listAutoprimariesQuery->handle();
             } catch (PowerDnsException) {
@@ -69,12 +80,13 @@ class PdnsZoneController extends Controller
             'apiError' => $apiError,
             'defaultNameservers' => $this->extractDefaultNameservers($setting),
             'defaultNameserverDetails' => $setting->normalizedDefaultNameservers(),
-            'zoneTemplates' => $listTemplatesQuery->handle(),
+            'zoneTemplates' => $isDnsAdmin ? $listTemplatesQuery->handle() : [],
             'capabilities' => [
                 'has_api_key' => $setting->hasApiKey(),
                 'primary_enabled' => (bool) $setting->primary_enabled,
                 'secondary_enabled' => (bool) $setting->secondary_enabled,
                 'autosecondary_enabled' => (bool) $setting->autosecondary_enabled,
+                'can_manage_zones' => $isDnsAdmin,
             ],
         ]);
     }
@@ -100,6 +112,8 @@ class PdnsZoneController extends Controller
      */
     public function export(Request $request, string $zone, ExportPdnsZoneAction $action): StreamedResponse|RedirectResponse
     {
+        $this->zoneAuthorizer->authorizeViewZone($request->user(), $zone);
+
         try {
             $exported = $action->handle($zone, $request->user(), $request->ip());
 

@@ -77,12 +77,18 @@ class HandleInertiaRequests extends Middleware
             ],
             'active_modules' => fn () => $user ? [
                 'mail_core' => app(ModuleRegistryQueryInterface::class)->isActive('mail_core'),
+                'mail_filter' => app(ModuleRegistryQueryInterface::class)->isActive('mail_filter'),
                 'dns' => app(ModuleRegistryQueryInterface::class)->isActive('dns'),
                 'ftp' => app(ModuleRegistryQueryInterface::class)->isActive('ftp'),
+                'modsecurity' => app(ModuleRegistryQueryInterface::class)->isActive('modsecurity'),
+                'imunifyav' => app(ModuleRegistryQueryInterface::class)->isActive('imunifyav'),
             ] : [
                 'mail_core' => false,
+                'mail_filter' => false,
                 'dns' => false,
                 'ftp' => false,
+                'modsecurity' => false,
+                'imunifyav' => false,
             ],
             'queue_worker' => fn () => ($user && $user->isAdmin())
                 ? app(QueueWorkerStatusQuery::class)->get()

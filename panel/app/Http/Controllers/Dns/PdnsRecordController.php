@@ -10,6 +10,7 @@ use App\Domains\Dns\Exceptions\PowerDnsException;
 use App\Domains\Dns\Exceptions\SecondaryZoneReadOnlyException;
 use App\Domains\Dns\Models\PdnsSetting;
 use App\Domains\Dns\Queries\GetPdnsZoneDetailQuery;
+use App\Domains\Dns\Services\DnsZoneAuthorizer;
 use App\Domains\Dns\ValueObjects\RecordNormalizer;
 use App\Domains\Dns\ValueObjects\RecordValidator;
 use App\Http\Controllers\Controller;
@@ -17,12 +18,17 @@ use App\Http\Requests\Dns\UpdateZoneRrsetsRequest;
 use App\Http\Requests\Dns\UpdateZoneSoaRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
 
 class PdnsRecordController extends Controller
 {
+    public function __construct(
+        private readonly DnsZoneAuthorizer $zoneAuthorizer,
+    ) {}
+
     /**
      * Render the PowerDNS Zone Detail & Record Editor page.
      */
@@ -31,6 +37,8 @@ class PdnsRecordController extends Controller
         string $zone,
         GetPdnsZoneDetailQuery $zoneDetailQuery,
     ): Response|RedirectResponse {
+        $this->zoneAuthorizer->authorizeViewZone($request->user(), $zone);
+
         try {
             $zoneDetail = $zoneDetailQuery->handle($zone);
         } catch (InvalidArgumentException|PowerDnsException $e) {
@@ -39,6 +47,7 @@ class PdnsRecordController extends Controller
         }
 
         $setting = PdnsSetting::current();
+        $isDnsAdmin = Gate::forUser($request->user())->allows('manage-dns-admin');
 
         $editableRecordTypes = array_values(array_filter(
             RecordNormalizer::SUPPORTED_TYPES,
@@ -60,8 +69,9 @@ class PdnsRecordController extends Controller
                 'primary_enabled' => (bool) $setting->primary_enabled,
                 'secondary_enabled' => (bool) $setting->secondary_enabled,
                 'autosecondary_enabled' => (bool) $setting->autosecondary_enabled,
-                'allow_axfr_ips' => (string) ($setting->allow_axfr_ips ?? ''),
-                'also_notify' => (string) ($setting->also_notify ?? ''),
+                'allow_axfr_ips' => $isDnsAdmin ? (string) ($setting->allow_axfr_ips ?? '') : '',
+                'also_notify' => $isDnsAdmin ? (string) ($setting->also_notify ?? '') : '',
+                'can_manage_zone_mode' => $isDnsAdmin,
             ],
         ]);
     }
@@ -74,6 +84,8 @@ class PdnsRecordController extends Controller
         string $zone,
         UpdateZoneRrsetsAction $action,
     ): RedirectResponse {
+        $this->zoneAuthorizer->authorizeMutateZone($request->user(), $zone, recordAudit: true, ipAddress: $request->ip());
+
         try {
             /** @var list<array<string, mixed>> $operations */
             $operations = $request->validated('rrsets');
@@ -103,6 +115,8 @@ class PdnsRecordController extends Controller
         string $zone,
         UpdateZoneSoaAction $action,
     ): RedirectResponse {
+        $this->zoneAuthorizer->authorizeMutateZone($request->user(), $zone, recordAudit: true, ipAddress: $request->ip());
+
         try {
             $payload = $request->toValueObject($zone);
             $action->handle($payload, $request->user(), $request->ip());
