@@ -134,6 +134,10 @@ class CreateUserAction
 
     private function assertHierarchyInvariants(UserRole $role, ?int $resellerId): void
     {
+        if ($role === UserRole::TeamMember) {
+            throw new InvalidArgumentException('Team member accounts must be created through team management.');
+        }
+
         if ($role !== UserRole::User && $resellerId !== null) {
             throw new InvalidArgumentException('Admin and Reseller accounts must not belong to a reseller (reseller_id must be null).');
         }

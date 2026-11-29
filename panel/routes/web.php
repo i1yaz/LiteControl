@@ -13,6 +13,7 @@ use App\Http\Controllers\Dns\PdnsZoneController;
 use App\Http\Controllers\Dns\PdnsZoneModeController;
 use App\Http\Controllers\FileManager\FileManagerController;
 use App\Http\Controllers\HostingPlans\PackageController;
+use App\Http\Controllers\Identity\AccountMemberController;
 use App\Http\Controllers\Identity\AuthController;
 use App\Http\Controllers\Identity\ResellerController;
 use App\Http\Controllers\Identity\UserController;
@@ -109,9 +110,9 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.destroy');
 
     // PHP Management
-    Route::get('/php/ini', [PhpController::class, 'ini'])->middleware('feature:php_settings')->name('php.ini');
+    Route::get('/php/ini', [PhpController::class, 'ini'])->middleware(['can:manage-php-settings', 'feature:php_settings'])->name('php.ini');
     Route::get('/php/manager', [PhpController::class, 'manager'])->middleware(['can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:php_settings'])->name('php.manager');
-    Route::get('/php/extensions', [PhpController::class, 'extensions'])->middleware('feature:php_settings')->name('php.extensions');
+    Route::get('/php/extensions', [PhpController::class, 'extensions'])->middleware(['can:manage-php-settings', 'feature:php_settings'])->name('php.extensions');
 
     // MySQL Databases
     Route::get('/databases', [DatabaseController::class, 'index'])->middleware(['can:viewAny,App\Domains\Database\Models\Database', 'feature:databases'])->name('databases.index');
@@ -158,7 +159,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     });
 
     // Web File Manager
-    Route::middleware('feature:file_manager')->group(function () {
+    Route::middleware(['can:manage-files', 'feature:file_manager'])->group(function () {
         Route::get('/files', [FileManagerController::class, 'index'])->name('files.index');
         Route::get('/files/list', [FileManagerController::class, 'list'])->name('files.list');
         Route::get('/files/content', [FileManagerController::class, 'content'])->name('files.content');
@@ -178,22 +179,22 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/backups/schedules/{schedule}', [BackupController::class, 'destroySchedule'])->middleware(['can:delete,schedule', 'feature:backups,schedule'])->name('backups.schedules.destroy');
 
     // Security (User + Admin accessible)
-    Route::get('/security/ssl', [SecurityController::class, 'ssl'])->middleware(['can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl');
-    Route::post('/security/ssl/issue', [SecurityController::class, 'issueSsl'])->middleware(['can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl.issue');
-    Route::post('/security/ssl/custom', [SecurityController::class, 'customSsl'])->middleware(['can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl.custom');
-    Route::post('/security/ssl/{domain}/renew', [SecurityController::class, 'renewSsl'])->middleware(['can:update,domain', 'feature:ssl,domain'])->name('security.ssl.renew');
+    Route::get('/security/ssl', [SecurityController::class, 'ssl'])->middleware(['can:manage-security', 'can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl');
+    Route::post('/security/ssl/issue', [SecurityController::class, 'issueSsl'])->middleware(['can:manage-security', 'can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl.issue');
+    Route::post('/security/ssl/custom', [SecurityController::class, 'customSsl'])->middleware(['can:manage-security', 'can:viewAny,App\Domains\WebServer\Models\Domain', 'feature:ssl'])->name('security.ssl.custom');
+    Route::post('/security/ssl/{domain}/renew', [SecurityController::class, 'renewSsl'])->middleware(['can:manage-security', 'can:update,domain', 'feature:ssl,domain'])->name('security.ssl.renew');
     Route::get('/security/password', [SecurityController::class, 'password'])->name('security.password');
     Route::post('/security/password', [SecurityController::class, 'updatePassword'])->name('security.password.update');
     Route::get('/security/two-factor', [SecurityController::class, 'twoFactor'])->name('security.two-factor');
     Route::post('/security/two-factor/confirm', [SecurityController::class, 'confirmTwoFactor'])->name('security.two-factor.confirm');
     Route::post('/security/two-factor/toggle', [SecurityController::class, 'toggleTwoFactor'])->name('security.two-factor.toggle');
 
-    // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy)
-    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->middleware(['can:view,domain', 'feature:waf,domain'])->name('domains.waf.show');
-    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->middleware(['can:update,domain', 'feature:waf,domain'])->name('domains.waf.update');
-    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->middleware(['can:view,domain', 'feature:waf,domain'])->name('domains.waf.logs');
-    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->middleware(['can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.store');
-    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->middleware(['can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.destroy');
+    // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy + TeamPermission::SecurityManage)
+    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.show');
+    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.update');
+    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->middleware(['can:manage-security', 'can:view,domain', 'feature:waf,domain'])->name('domains.waf.logs');
+    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.store');
+    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->middleware(['can:manage-security', 'can:update,domain', 'feature:waf,domain'])->name('domains.waf.exclusions.destroy');
 
     // Source Control — Settings, GitHub App Manifest & Setup Flow
     Route::get('/settings/source-control', [SourceControlController::class, 'index'])
@@ -212,7 +213,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->middleware(['can:viewAny,App\Domains\SourceControl\Models\GitProvider', 'feature:atomic_deployment'])
         ->name('source-control.github.manifest');
     Route::get('/settings/source-control/github/setup', [GitHubAppController::class, 'setup'])
-        ->middleware('feature:atomic_deployment')
+        ->middleware(['can:viewAny,App\Domains\SourceControl\Models\GitProvider', 'feature:atomic_deployment'])
         ->name('source-control.github.setup');
     Route::post('/settings/source-control/providers/{gitProvider}/repair-webhook', [GitHubAppController::class, 'repairWebhook'])
         ->middleware(['can:update,gitProvider', 'feature:atomic_deployment,gitProvider'])
@@ -220,6 +221,14 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/settings/source-control/providers/{gitProvider}/health', [GitHubAppController::class, 'health'])
         ->middleware(['can:view,gitProvider', 'feature:atomic_deployment,gitProvider'])
         ->name('source-control.providers.health');
+
+    // Team Collaborators Management (End-Users, Admins, and Resellers via AccountMemberPolicy; denied for TeamMembers)
+    Route::get('/team', [AccountMemberController::class, 'index'])->middleware('can:viewAny,App\Domains\Identity\Models\AccountMember')->name('team.index');
+    Route::post('/team', [AccountMemberController::class, 'store'])->middleware('can:create,App\Domains\Identity\Models\AccountMember')->name('team.store');
+    Route::put('/team/{accountMember}', [AccountMemberController::class, 'update'])->middleware('can:update,accountMember')->name('team.update');
+    Route::post('/team/{accountMember}/suspend', [AccountMemberController::class, 'suspend'])->middleware('can:update,accountMember')->name('team.suspend');
+    Route::post('/team/{accountMember}/unsuspend', [AccountMemberController::class, 'unsuspend'])->middleware('can:update,accountMember')->name('team.unsuspend');
+    Route::delete('/team/{accountMember}', [AccountMemberController::class, 'destroy'])->middleware('can:delete,accountMember')->name('team.destroy');
 
     // Users Management (Admin + Resellers via UserPolicy & AclGate)
     Route::get('/users', [UserController::class, 'index'])->middleware('can:viewAny,App\Domains\Identity\Models\User')->name('users.index');

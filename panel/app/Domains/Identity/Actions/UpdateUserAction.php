@@ -38,6 +38,10 @@ class UpdateUserAction
         $poolGate = $this->poolGate ?? app(ResellerPoolGate::class);
 
         $currentRole = $user->role instanceof UserRole ? $user->role : UserRole::from((string) ($user->role ?? 'user'));
+        if ($currentRole === UserRole::TeamMember) {
+            throw new InvalidArgumentException('Team member accounts must be managed through team management.');
+        }
+
         $targetRole = $currentRole;
         $targetResellerId = $user->reseller_id !== null ? (int) $user->reseller_id : null;
 
@@ -66,6 +70,10 @@ class UpdateUserAction
         } else {
             if (array_key_exists('role', $data) && $data['role'] !== null && $data['role'] !== '') {
                 $targetRole = $data['role'] instanceof UserRole ? $data['role'] : UserRole::from((string) $data['role']);
+            }
+
+            if ($targetRole === UserRole::TeamMember) {
+                throw new InvalidArgumentException('Hosting accounts cannot be converted into team member accounts.');
             }
 
             if (array_key_exists('reseller_id', $data)) {

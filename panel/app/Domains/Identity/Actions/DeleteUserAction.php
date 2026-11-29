@@ -32,6 +32,10 @@ class DeleteUserAction
             throw new InvalidArgumentException('Cannot delete active administrator account.');
         }
 
+        if ($user->isTeamMember()) {
+            throw new InvalidArgumentException('Team member accounts must be removed through team management.');
+        }
+
         if ($user->isReseller() && $user->childUsers()->exists()) {
             throw new InvalidArgumentException("Cannot delete reseller '{$user->username}' while they still have assigned child users. Reassign child users first.");
         }
@@ -52,6 +56,12 @@ class DeleteUserAction
         //    Queued listeners with $afterCommit = true still wait until the transaction commits.
         DB::transaction(function () use ($user, $userId, $username, $actor, $ipAddress) {
             UserDeleted::dispatch($userId, $username->value);
+
+            // Clean up panel-only TeamMember user rows bound to this owner (no OS calls).
+            $memberUserIds = $user->accountMembers()->pluck('member_user_id')->all();
+            if ($memberUserIds !== []) {
+                User::query()->whereIn('id', $memberUserIds)->delete();
+            }
 
             $user->delete();
 

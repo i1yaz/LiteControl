@@ -47,7 +47,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        if (! Auth::user()->isActive()) {
+        if (! Auth::user()->isEffectivelyActive()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -113,7 +113,7 @@ class AuthController extends Controller
             return redirect()->route('login');
         }
 
-        if (! $user->isActive()) {
+        if (! $user->isEffectivelyActive()) {
             $this->clearTwoFactorSession($request);
             $request->session()->invalidate();
             $request->session()->regenerateToken();

@@ -11,6 +11,14 @@ export const PANEL_NAVIGATION = [
         adminOnly: false,
     },
     {
+        id: 'team.index',
+        label: 'Team',
+        route: '/team',
+        icon: 'users',
+        adminOnly: false,
+        endUserOnly: true,
+    },
+    {
         id: 'users',
         section: 'Administration',
         label: 'Users & Quotas',
@@ -30,9 +38,9 @@ export const PANEL_NAVIGATION = [
         icon: 'domains',
         adminOnly: false,
         children: [
-            { id: 'domains.index', label: 'Domains', route: '/domains', requiresFeature: 'domains' },
-            { id: 'subdomains.index', label: 'Subdomains', route: '/subdomains', requiresFeature: 'domains' },
-            { id: 'source-control.index', label: 'Source Control', route: '/settings/source-control', requiresFeature: 'atomic_deployment' },
+            { id: 'domains.index', label: 'Domains', route: '/domains', requiresFeature: 'domains', requiresTeamPermission: 'domains.manage' },
+            { id: 'subdomains.index', label: 'Subdomains', route: '/subdomains', requiresFeature: 'domains', requiresTeamPermission: 'domains.manage' },
+            { id: 'source-control.index', label: 'Source Control', route: '/settings/source-control', requiresFeature: 'atomic_deployment', requiresTeamPermission: 'deployments.manage' },
         ],
     },
     {
@@ -59,7 +67,7 @@ export const PANEL_NAVIGATION = [
         icon: 'database',
         adminOnly: false,
         children: [
-            { id: 'databases.index', label: 'MySQL Engines', route: '/databases', requiresFeature: 'databases' },
+            { id: 'databases.index', label: 'MySQL Engines', route: '/databases', requiresFeature: 'databases', requiresTeamPermission: 'databases.manage' },
             { id: 'databases.pma', label: 'phpMyAdmin', route: '/phpmyadmin/sso', external: true, adminOnly: true },
             {
                 id: 'ftp.index',
@@ -67,6 +75,7 @@ export const PANEL_NAVIGATION = [
                 route: '/ftp',
                 requiresModule: 'ftp',
                 requiresFeature: 'ftp',
+                requiresTeamPermission: 'ftp.manage',
                 inactiveFallback: {
                     id: 'ftp.install',
                     label: 'Install FTP',
@@ -82,8 +91,8 @@ export const PANEL_NAVIGATION = [
         icon: 'files',
         adminOnly: false,
         children: [
-            { id: 'files.index', label: 'File Explorer', route: '/files', requiresFeature: 'file_manager' },
-            { id: 'backups.index', label: 'Snapshots & Backup', route: '/backups', requiresFeature: 'backups' },
+            { id: 'files.index', label: 'File Explorer', route: '/files', requiresFeature: 'file_manager', requiresTeamPermission: 'files.manage' },
+            { id: 'backups.index', label: 'Snapshots & Backup', route: '/backups', requiresFeature: 'backups', requiresTeamPermission: 'backups.manage' },
         ],
     },
     {
@@ -92,9 +101,9 @@ export const PANEL_NAVIGATION = [
         icon: 'php',
         adminOnly: false,
         children: [
-            { id: 'php.manager', label: 'MultiPHP Manager', route: '/php/manager', requiresFeature: 'php_settings' },
-            { id: 'php.ini', label: 'INI Directives', route: '/php/ini', requiresFeature: 'php_settings' },
-            { id: 'php.extensions', label: 'Extensions', route: '/php/extensions', requiresFeature: 'php_settings' },
+            { id: 'php.manager', label: 'MultiPHP Manager', route: '/php/manager', requiresFeature: 'php_settings', requiresTeamPermission: 'domains.manage' },
+            { id: 'php.ini', label: 'INI Directives', route: '/php/ini', requiresFeature: 'php_settings', requiresTeamPermission: 'domains.manage' },
+            { id: 'php.extensions', label: 'Extensions', route: '/php/extensions', requiresFeature: 'php_settings', requiresTeamPermission: 'domains.manage' },
             { id: 'php.versions', label: 'PHP Version', route: '/php/versions', adminOnly: true },
         ],
     },
@@ -131,7 +140,7 @@ export const PANEL_NAVIGATION = [
         icon: 'security',
         adminOnly: false,
         children: [
-            { id: 'security.ssl', label: 'SSL Certificates', route: '/security/ssl', requiresFeature: 'ssl' },
+            { id: 'security.ssl', label: 'SSL Certificates', route: '/security/ssl', requiresFeature: 'ssl', requiresTeamPermission: 'security.manage' },
             { id: 'security.ufw', label: 'UFW Packet Filter', route: '/security/ufw', adminOnly: true },
             { id: 'security.port', label: 'Port Firewall', route: '/security/port', adminOnly: true },
             { id: 'security.modsecurity', label: 'ModSecurity WAF', route: '/security/modsecurity', adminOnly: true },
@@ -158,6 +167,7 @@ export const PANEL_NAVIGATION = [
         adminOnly: false,
         requiresModule: 'mail_core',
         requiresFeature: 'mail',
+        requiresTeamPermission: 'mail.manage',
         inactiveFallback: {
             id: 'email.install',
             label: 'Install Mail Stack',

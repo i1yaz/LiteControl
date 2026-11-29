@@ -68,6 +68,11 @@ class EnsurePackageFeature
             }
         }
 
-        return TenantContext::forSelf($actor);
+        $owner = $actor->effectiveAccountOwner();
+        if (! $owner instanceof User) {
+            abort(403, 'Active account ownership could not be resolved.');
+        }
+
+        return new TenantContext(actor: $actor, owner: $owner);
     }
 }

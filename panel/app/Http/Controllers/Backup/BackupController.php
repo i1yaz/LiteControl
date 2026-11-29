@@ -12,6 +12,7 @@ use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Backup\ValueObjects\BackupFrequency;
 use App\Domains\Backup\ValueObjects\RetentionCount;
 use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
 use App\Domains\Identity\Models\User;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
@@ -62,7 +63,7 @@ class BackupController extends Controller
      */
     public function create(CreateBackupRequest $request, CreateBackupAction $createBackupAction)
     {
-        $context = $request->tenantContext('user_id', ResellerPermission::BackupsManage);
+        $context = $request->tenantContext('user_id', ResellerPermission::BackupsManage, TeamPermission::BackupsManage);
 
         try {
             $backup = $createBackupAction->handle($context->owner, $context->actor, $request->ip());
@@ -127,6 +128,10 @@ class BackupController extends Controller
     public function storeSchedule(Request $request, AddBackupScheduleAction $addBackupScheduleAction)
     {
         $user = Auth::user();
+        $targetOwner = $user->effectiveAccountOwner();
+        if (! $targetOwner instanceof User) {
+            abort(403, 'Active account ownership could not be resolved.');
+        }
 
         $validated = $request->validate([
             'frequency' => ['required', 'in:daily,weekly,monthly'],
@@ -136,7 +141,7 @@ class BackupController extends Controller
 
         try {
             $addBackupScheduleAction->handle(
-                $user,
+                $targetOwner,
                 new BackupFrequency($validated['frequency']),
                 new RetentionCount((int) $validated['retention_count']),
                 $validated['destination'],

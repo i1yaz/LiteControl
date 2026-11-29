@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Mail\Policies;
 
 use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\Mail\Models\MailDkimKey;
 use App\Domains\Shared\Policies\OwnedResourcePolicy;
@@ -13,28 +14,28 @@ class MailDkimKeyPolicy extends OwnedResourcePolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $this->allowsTeamPermission($user, TeamPermission::MailManage);
     }
 
     public function view(User $user, MailDkimKey $mailDkimKey): bool
     {
-        return $mailDkimKey->mailDomain !== null && $this->owns($user, $mailDkimKey->mailDomain);
+        return $mailDkimKey->mailDomain !== null && $this->allowsTeamAction($user, $mailDkimKey->mailDomain, TeamPermission::MailManage);
     }
 
     public function create(User $user): bool
     {
-        return true;
+        return $this->allowsTeamPermission($user, TeamPermission::MailManage);
     }
 
     public function update(User $user, MailDkimKey $mailDkimKey): bool
     {
         return $mailDkimKey->mailDomain !== null
-            && $this->allowsChildAction($user, $mailDkimKey->mailDomain, ResellerPermission::MailManage);
+            && $this->allowsChildAction($user, $mailDkimKey->mailDomain, ResellerPermission::MailManage, TeamPermission::MailManage);
     }
 
     public function delete(User $user, MailDkimKey $mailDkimKey): bool
     {
         return $mailDkimKey->mailDomain !== null
-            && $this->allowsChildAction($user, $mailDkimKey->mailDomain, ResellerPermission::MailManage);
+            && $this->allowsChildAction($user, $mailDkimKey->mailDomain, ResellerPermission::MailManage, TeamPermission::MailManage);
     }
 }

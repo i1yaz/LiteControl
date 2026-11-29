@@ -11,6 +11,7 @@ use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\Database\Policies\DatabasePolicy;
 use App\Domains\Database\Policies\DatabaseUserPolicy;
 use App\Domains\HostingPlans\Policies\PackagePolicy;
+use App\Domains\Identity\Policies\AccountMemberPolicy;
 use App\Domains\Identity\Policies\UserPolicy;
 use App\Domains\Mail\Models\MailDomain;
 use App\Domains\Mail\Policies\MailAccountPolicy;
@@ -49,6 +50,7 @@ arch('policies for TenantOwned models extend OwnedResourcePolicy')
 arch('special policies remain explicit and do not extend OwnedResourcePolicy')
     ->expect([
         UserPolicy::class,
+        AccountMemberPolicy::class,
         PackagePolicy::class,
     ])
     ->not->toExtend(OwnedResourcePolicy::class);
@@ -79,7 +81,7 @@ it('ensures every TenantOwned model has an OwnedResourcePolicy and excludes user
     }
 });
 
-it('forbids direct isAdmin() and isReseller() calls in all HTTP controllers', function (): void {
+it('forbids direct isAdmin(), isReseller(), and isTeamMember() calls in all HTTP controllers', function (): void {
     $controllersDir = app_path('Http/Controllers');
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($controllersDir));
     $violations = [];
@@ -92,10 +94,10 @@ it('forbids direct isAdmin() and isReseller() calls in all HTTP controllers', fu
         $relativePath = str_replace('\\', '/', substr($file->getPathname(), strlen($controllersDir) + 1));
 
         $contents = file_get_contents($file->getPathname());
-        if ($contents !== false && preg_match('/->(isAdmin|isReseller)\s*\(/', $contents) === 1) {
+        if ($contents !== false && preg_match('/->(isAdmin|isReseller|isTeamMember)\s*\(/', $contents) === 1) {
             $violations[] = $relativePath;
         }
     }
 
-    expect($violations)->toBe([], 'Unexpected direct isAdmin()/isReseller() calls found in controllers: '.implode(', ', $violations));
+    expect($violations)->toBe([], 'Unexpected direct isAdmin()/isReseller()/isTeamMember() calls found in controllers: '.implode(', ', $violations));
 });

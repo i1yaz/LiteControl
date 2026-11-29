@@ -30,11 +30,15 @@ use App\Domains\FileManager\Contracts\FileManagerDriverInterface;
 use App\Domains\FileManager\Infrastructure\CliFileManagerAdapter;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\HostingPlans\Policies\PackagePolicy;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
+use App\Domains\Identity\Acl\TeamAclGate;
 use App\Domains\Identity\Contracts\UserDriverInterface;
 use App\Domains\Identity\Events\UserCreated;
 use App\Domains\Identity\Events\UserDeleted;
 use App\Domains\Identity\Infrastructure\CliUserAdapter;
+use App\Domains\Identity\Models\AccountMember;
 use App\Domains\Identity\Models\User;
+use App\Domains\Identity\Policies\AccountMemberPolicy;
 use App\Domains\Identity\Policies\UserPolicy;
 use App\Domains\Mail\Contracts\DnsResolverInterface;
 use App\Domains\Mail\Contracts\MailFilterDriverInterface;
@@ -180,6 +184,7 @@ class DomainServiceProvider extends ServiceProvider
         Gate::policy(Backup::class, BackupPolicy::class);
         Gate::policy(BackupSchedule::class, BackupSchedulePolicy::class);
         Gate::policy(User::class, UserPolicy::class);
+        Gate::policy(AccountMember::class, AccountMemberPolicy::class);
         Gate::policy(Package::class, PackagePolicy::class);
         Gate::policy(MailDomain::class, MailDomainPolicy::class);
         Gate::policy(MailAccount::class, MailAccountPolicy::class);
@@ -192,5 +197,8 @@ class DomainServiceProvider extends ServiceProvider
         Gate::define('manage-modules', fn (User $user): bool => $user->isAdmin());
         Gate::define('manage-mail-server', fn (User $user): bool => $user->isAdmin());
         Gate::define('access-phpmyadmin-sso', fn (User $user): bool => $user->isAdmin());
+        Gate::define('manage-files', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::FilesManage));
+        Gate::define('manage-php-settings', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::DomainsManage));
+        Gate::define('manage-security', fn (User $user): bool => app(TeamAclGate::class)->allows($user, TeamPermission::SecurityManage));
     }
 }

@@ -29,6 +29,10 @@ class UpsertResellerProfileAction
             throw new InvalidArgumentException('Administrator accounts cannot be converted into resellers.');
         }
 
+        if ($user->isTeamMember()) {
+            throw new InvalidArgumentException('Team member accounts cannot be promoted to resellers.');
+        }
+
         $allowedFeatures = $data['allowed_features'] ?? PanelFeature::defaults();
         if (is_array($allowedFeatures) && ! array_is_list($allowedFeatures)) {
             $allowedFeatures = PanelFeature::normalize($allowedFeatures, PanelFeature::allDisabled());

@@ -6,6 +6,8 @@ namespace App\Http\Requests\Concerns;
 
 use App\Domains\Identity\Acl\AclGate;
 use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
+use App\Domains\Identity\Acl\TeamAclGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\ValueObjects\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -57,11 +59,25 @@ trait ResolvesTargetOwner
     public function tenantContext(
         string $field = 'owner_user_id',
         ?ResellerPermission $childCreatePermission = null,
+        ?TeamPermission $teamPermission = null,
     ): TenantContext {
         $actor = $this->user();
 
         if (! $actor instanceof User) {
             throw new AuthorizationException('Authenticated user is required to resolve tenant context.');
+        }
+
+        if ($actor->isTeamMember()) {
+            $owner = $actor->effectiveAccountOwner();
+            if (! $owner instanceof User) {
+                throw new AuthorizationException('Active team membership is required for this action.');
+            }
+
+            if ($teamPermission !== null) {
+                app(TeamAclGate::class)->authorize($actor, $teamPermission);
+            }
+
+            return new TenantContext(actor: $actor, owner: $owner);
         }
 
         if ($actor->isAdmin()) {

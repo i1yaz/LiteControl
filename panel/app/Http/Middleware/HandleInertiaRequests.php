@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Identity\Acl\AclGate;
+use App\Domains\Identity\Acl\TeamAclGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Queries\ThemeManager;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
@@ -61,8 +63,14 @@ class HandleInertiaRequests extends Middleware
                 'impersonator' => fn () => $request->session()->has('impersonator_id')
                     ? User::query()->select(['id', 'username', 'name', 'role'])->find((int) $request->session()->get('impersonator_id'))
                     : null,
-                'features' => fn () => $user ? app(FeatureGate::class)->forUser($user) : [],
+                'features' => fn () => $user
+                    ? (($owner = $user->effectiveAccountOwner()) instanceof User
+                        ? app(FeatureGate::class)->forUser($owner)
+                        : PanelFeature::allDisabled())
+                    : [],
                 'reseller_permissions' => fn () => $user ? app(AclGate::class)->resolvedPermissions($user) : [],
+                'team_permissions' => fn () => $user ? app(TeamAclGate::class)->resolvedPermissions($user) : [],
+                'team_context' => fn () => $this->resolveTeamContext($user),
             ],
             'php' => [
                 'supported_versions' => PhpVersion::SUPPORTED,
@@ -163,5 +171,32 @@ class HandleInertiaRequests extends Middleware
         }
 
         return $serverAddr !== '' ? $serverAddr : '127.0.0.1';
+    }
+
+    /**
+     * Resolve collaborator context metadata for TeamMember sessions.
+     *
+     * @return array{owner_id: int, owner_username: string, owner_name: string, role: string, role_label: string}|null
+     */
+    protected function resolveTeamContext(?User $user): ?array
+    {
+        if (! $user instanceof User || ! $user->isTeamMember()) {
+            return null;
+        }
+
+        $owner = $user->effectiveAccountOwner();
+        $membership = $user->accountMembership;
+
+        if (! $owner instanceof User || $membership === null) {
+            return null;
+        }
+
+        return [
+            'owner_id' => $owner->id,
+            'owner_username' => $owner->username,
+            'owner_name' => $owner->name,
+            'role' => $membership->role->value,
+            'role_label' => $membership->role->label(),
+        ];
     }
 }

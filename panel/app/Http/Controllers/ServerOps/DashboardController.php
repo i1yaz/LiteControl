@@ -55,20 +55,21 @@ class DashboardController extends Controller
             ]);
         }
 
-        // Standard User Dashboard Data
-        $user->load('package');
+        // Standard User / TeamMember Dashboard Data (quotas reflect effective account owner's package)
+        $effectiveOwner = $user->effectiveAccountOwner() ?? $user;
+        $effectiveOwner->load('package');
         $userDomains = Domain::query()->visibleTo($user)->get();
         $userDatabases = DbModel::query()->visibleTo($user)->get();
 
         $userQuotas = [
             'disk_used_mb' => 150, // Mock or calculated
-            'disk_limit_mb' => $user->package?->disk_quota_mb ?? 1000,
+            'disk_limit_mb' => $effectiveOwner->package?->disk_quota_mb ?? 1000,
             'bandwidth_used_mb' => 2400,
-            'bandwidth_limit_mb' => $user->package?->bandwidth_mb ?? 10000,
+            'bandwidth_limit_mb' => $effectiveOwner->package?->bandwidth_mb ?? 10000,
             'domains_count' => $userDomains->count(),
-            'domains_limit' => $user->package?->max_domains ?? 1,
+            'domains_limit' => $effectiveOwner->package?->max_domains ?? 1,
             'databases_count' => $userDatabases->count(),
-            'databases_limit' => $user->package?->max_databases ?? 5,
+            'databases_limit' => $effectiveOwner->package?->max_databases ?? 5,
         ];
 
         return Inertia::render('ServerOps/Dashboard', [

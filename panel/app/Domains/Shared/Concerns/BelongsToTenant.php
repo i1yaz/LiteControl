@@ -56,6 +56,15 @@ trait BelongsToTenant
             });
         }
 
+        if ($actor->isTeamMember()) {
+            $owner = $actor->effectiveAccountOwner();
+            if (! $owner instanceof User) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where($column, $owner->getKey());
+        }
+
         return $query->where($column, $actor->getKey());
     }
 }

@@ -10,11 +10,16 @@ class ResolveUserBaseDirQuery
 {
     public function handle(User $actor, ?User $targetOwner = null): string
     {
-        if ($targetOwner && ($actor->isAdmin() || (int) $targetOwner->id === (int) $actor->id)) {
+        $effectiveOwner = $actor->effectiveAccountOwner();
+        if (! $effectiveOwner instanceof User) {
+            throw new InvalidArgumentException('Active account ownership could not be resolved.');
+        }
+
+        if ($targetOwner && ($actor->isAdmin() || (int) $targetOwner->id === (int) $effectiveOwner->id)) {
             return $this->resolveForUsername($this->sanitizeUsername($targetOwner->username), seedIndex: false);
         }
 
-        return $this->resolveForUsername($this->sanitizeUsername($actor->username), seedIndex: true);
+        return $this->resolveForUsername($this->sanitizeUsername($effectiveOwner->username), seedIndex: true);
     }
 
     private function sanitizeUsername(string $username): string

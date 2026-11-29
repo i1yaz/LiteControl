@@ -9,4 +9,5 @@ enum UserRole: string
     case Admin = 'admin';
     case Reseller = 'reseller';
     case User = 'user';
+    case TeamMember = 'team_member';
 }

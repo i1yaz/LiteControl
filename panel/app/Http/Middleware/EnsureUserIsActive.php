@@ -16,7 +16,7 @@ class EnsureUserIsActive
     {
         $user = $request->user();
 
-        if (! $user instanceof User || $user->isActive()) {
+        if (! $user instanceof User || $user->isEffectivelyActive()) {
             return $next($request);
         }
 

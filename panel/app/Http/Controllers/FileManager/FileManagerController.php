@@ -94,8 +94,10 @@ class FileManagerController extends Controller
             ->orderBy('domain')
             ->get();
 
+        $effectiveOwner = $user->effectiveAccountOwner();
+
         return Inertia::render('FileManager/Index', [
-            'baseDir' => '/home/'.($targetDomain ? $targetDomain->user->username : $user->username),
+            'baseDir' => '/home/'.($targetDomain ? $targetDomain->user->username : ($effectiveOwner?->username ?? $user->username)),
             'initialPath' => $initialPath,
             'targetDomain' => $targetDomain,
             'availableDomains' => $availableDomains,

@@ -78,6 +78,11 @@ class User extends Authenticatable
         return $this->role === UserRole::Reseller;
     }
 
+    public function isTeamMember(): bool
+    {
+        return $this->role === UserRole::TeamMember;
+    }
+
     public function isActive(): bool
     {
         return ($this->status ?? 'active') === 'active';
@@ -86,6 +91,51 @@ class User extends Authenticatable
     public function isSuspended(): bool
     {
         return ! $this->isActive();
+    }
+
+    /**
+     * Gate 0 effective active status:
+     * A TeamMember is only active when the member user, its account_members row,
+     * and the parent account owner are all active.
+     */
+    public function isEffectivelyActive(): bool
+    {
+        if (! $this->isActive()) {
+            return false;
+        }
+
+        if (! $this->isTeamMember()) {
+            return true;
+        }
+
+        $owner = $this->effectiveAccountOwner();
+
+        return $owner instanceof self && $owner->isActive();
+    }
+
+    /**
+     * Resolve the effective hosting account owner.
+     *
+     * - Non-team-members return $this.
+     * - TeamMembers return their bound parent account owner ONLY when an active
+     *   account_members record exists; otherwise returns null (fail closed).
+     */
+    public function effectiveAccountOwner(): ?self
+    {
+        if (! $this->isTeamMember()) {
+            return $this;
+        }
+
+        $this->loadMissing('accountMembership.accountOwner');
+
+        $membership = $this->accountMembership;
+        if (! $membership instanceof AccountMember || ! $membership->isActive()) {
+            return null;
+        }
+
+        $owner = $membership->accountOwner;
+
+        return $owner instanceof self ? $owner : null;
     }
 
     public function hasFeature(PanelFeature $feature): bool
@@ -116,6 +166,16 @@ class User extends Authenticatable
     public function resellerProfile(): HasOne
     {
         return $this->hasOne(ResellerProfile::class);
+    }
+
+    public function accountMembership(): HasOne
+    {
+        return $this->hasOne(AccountMember::class, 'member_user_id');
+    }
+
+    public function accountMembers(): HasMany
+    {
+        return $this->hasMany(AccountMember::class, 'account_owner_id');
     }
 
     public function packages(): HasMany

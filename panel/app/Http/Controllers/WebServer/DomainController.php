@@ -5,6 +5,7 @@ namespace App\Http\Controllers\WebServer;
 use App\Domains\Database\Models\Database;
 use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
@@ -89,7 +90,7 @@ class DomainController extends Controller
     public function store(StoreDomainRequest $request)
     {
         $validated = $request->validated();
-        $context = $request->tenantContext('user_id', ResellerPermission::DomainsCreate);
+        $context = $request->tenantContext('user_id', ResellerPermission::DomainsCreate, TeamPermission::DomainsManage);
 
         try {
             $res = $this->createDomain->handle($context->owner, $validated, $context->actor);

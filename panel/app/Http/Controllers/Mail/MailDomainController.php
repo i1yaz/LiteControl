@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Mail;
 
 use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Acl\Enums\TeamPermission;
 use App\Domains\Mail\Actions\DeleteMailDomainAction;
 use App\Domains\Mail\Actions\EnableMailDomainAction;
 use App\Domains\Mail\Actions\UpdateMailDomainAction;
@@ -127,7 +128,7 @@ class MailDomainController extends Controller
     public function store(EnableMailDomainRequest $request, EnableMailDomainAction $action): RedirectResponse
     {
         $validated = $request->validated();
-        $context = $request->tenantContext('owner_user_id', ResellerPermission::MailManage);
+        $context = $request->tenantContext('owner_user_id', ResellerPermission::MailManage, TeamPermission::MailManage);
 
         try {
             $domain = new DomainName((string) $validated['domain']);

@@ -103,7 +103,13 @@ class UserPolicy
 
     public function impersonate(User $actor, User $target): bool
     {
-        if ((int) $actor->id === (int) $target->id || $target->isAdmin() || ! $target->isActive()) {
+        if (
+            (int) $actor->id === (int) $target->id
+            || $actor->isTeamMember()
+            || $target->isAdmin()
+            || $target->isTeamMember()
+            || ! $target->isActive()
+        ) {
             return false;
         }
 

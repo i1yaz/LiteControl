@@ -7,10 +7,13 @@ export function useNavigation() {
 
     const user = computed(() => page.props.auth?.user || {});
     const isAdmin = computed(() => user.value?.role === 'admin');
+    const isEndUser = computed(() => user.value?.role === 'user');
+    const isTeamMember = computed(() => user.value?.role === 'team_member');
     const activeModules = computed(() => page.props.active_modules || {});
     const isModuleActive = (moduleKey) => Boolean(activeModules.value?.[moduleKey]);
     const authFeatures = computed(() => page.props.auth?.features || {});
     const resellerPermissions = computed(() => page.props.auth?.reseller_permissions || {});
+    const teamPermissions = computed(() => page.props.auth?.team_permissions || {});
     const hasFeature = (featureKey) => {
         if (!featureKey || isAdmin.value) return true;
         return Boolean(authFeatures.value?.[featureKey]);
@@ -19,6 +22,15 @@ export function useNavigation() {
         if (!permissionKey) return true;
         if (isAdmin.value) return true;
         return Boolean(resellerPermissions.value?.[permissionKey]);
+    };
+    const hasTeamPermission = (permissionKey) => {
+        if (!permissionKey || !isTeamMember.value) return true;
+        return Boolean(teamPermissions.value?.[permissionKey]);
+    };
+    const isVisibleByRole = (item) => {
+        if (item.adminOnly && !isAdmin.value) return false;
+        if (item.endUserOnly && !isEndUser.value) return false;
+        return true;
     };
     const currentUrl = computed(() => page.url);
 
@@ -68,10 +80,10 @@ export function useNavigation() {
         return false;
     };
 
-    // Filter navigation tree based on user role, active modules, and package features
+    // Filter navigation tree based on user role, active modules, package features, and ACL permissions
     const filteredNavigation = computed(() => {
         return PANEL_NAVIGATION
-            .filter(item => (!item.adminOnly || isAdmin.value) && hasFeature(item.requiresFeature) && hasResellerPermission(item.requiresResellerPermission))
+            .filter(item => isVisibleByRole(item) && hasFeature(item.requiresFeature) && hasResellerPermission(item.requiresResellerPermission) && hasTeamPermission(item.requiresTeamPermission))
             .map(item => {
                 if (item.requiresModule && !isModuleActive(item.requiresModule)) {
                     if (!item.inactiveFallback) {
@@ -87,7 +99,7 @@ export function useNavigation() {
                 }
                 if (!item.children) return item;
                 const filteredChildren = item.children
-                    .filter(child => (!child.adminOnly || isAdmin.value) && hasFeature(child.requiresFeature) && hasResellerPermission(child.requiresResellerPermission))
+                    .filter(child => isVisibleByRole(child) && hasFeature(child.requiresFeature) && hasResellerPermission(child.requiresResellerPermission) && hasTeamPermission(child.requiresTeamPermission))
                     .map(child => {
                         if (child.requiresModule && !isModuleActive(child.requiresModule)) {
                             if (!child.inactiveFallback) {
