@@ -2,8 +2,12 @@
 
 namespace App\Domains\WebServer\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\HostingPlans\Services\QuotaGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
@@ -19,7 +23,9 @@ class CreateSubdomainAction
     public function __construct(
         protected VhostDriverInterface $vhostDriver,
         protected ?SslDriverInterface $sslDriver = null,
-        protected ?AuditLoggerInterface $auditLogger = null
+        protected ?AuditLoggerInterface $auditLogger = null,
+        protected ?FeatureGate $featureGate = null,
+        protected ?QuotaGate $quotaGate = null,
     ) {}
 
     /**
@@ -34,21 +40,18 @@ class CreateSubdomainAction
         $subdomainFqdn = "{$prefix}.{$parentDomain->domain}";
 
         $owner = $parentDomain->user;
+        $context = new TenantContext(actor: $actor, owner: $owner);
 
-        if (! $actor->isAdmin()) {
-            $owner->loadMissing('package');
-            if ($owner->package) {
-                $currentSubCount = Domain::where('user_id', $parentDomain->user_id)
-                    ->where('type', 'subdomain')
-                    ->count();
+        $featureGate = $this->featureGate ?? app(FeatureGate::class);
+        $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
 
-                if ($currentSubCount >= $owner->package->max_subdomains) {
-                    throw ValidationException::withMessages([
-                        'subdomain_prefix' => "Subdomain limit reached ({$owner->package->max_subdomains}).",
-                    ]);
-                }
-            }
-        }
+        $featureGate->authorize($context, PanelFeature::Domains);
+        $quotaGate->assertCanCreate(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_SUBDOMAINS,
+            currentActiveCount: $quotaGate->activeSubdomainCount($owner),
+            errorField: 'subdomain_prefix',
+        );
 
         $phpVersion = $options['php_version'] ?? $parentDomain->php_version ?? '83';
         $publicSubpath = trim($options['public_path'] ?? '', " /\t\n\r\0\x0B");

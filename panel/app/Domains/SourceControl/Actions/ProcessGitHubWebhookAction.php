@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domains\SourceControl\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\SourceControl\Contracts\GitProviderDriverInterface;
 use App\Domains\SourceControl\Contracts\ProviderDeploymentWebhookBridgeInterface;
@@ -124,6 +126,21 @@ class ProcessGitHubWebhookAction
                 httpStatus: 403,
                 status: 'blocked',
                 reason: 'owner_suspended',
+            );
+        }
+
+        if (! app(FeatureGate::class)->allows($owner, PanelFeature::AtomicDeployment)) {
+            Log::warning('Blocked GitHub push webhook: atomic deployment feature disabled on provider owner package.', [
+                'git_provider_id' => $provider->id,
+                'owner_id' => $owner->id,
+                'package_id' => $owner->package_id,
+                'delivery_id' => $incoming->deliveryId,
+            ]);
+
+            return new WebhookProcessingResult(
+                httpStatus: 403,
+                status: 'blocked',
+                reason: 'feature_disabled',
             );
         }
 

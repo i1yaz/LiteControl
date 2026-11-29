@@ -9,6 +9,8 @@ use App\Domains\Deployment\Actions\DispatchDomainDeploymentAction;
 use App\Domains\Deployment\Contracts\DeploymentDriverInterface;
 use App\Domains\Deployment\Models\DomainDeployment;
 use App\Domains\Deployment\Models\DomainDeploymentConfig;
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\SourceControl\Actions\ResolveSourceCredentialsAction;
 use App\Domains\SourceControl\Enums\SourceMode;
 use App\Domains\SourceControl\ValueObjects\ResolvedFetchPayload;
@@ -72,6 +74,28 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
                 'domain_id' => $this->config->domain_id,
                 'owner_id' => $owner?->id,
                 'owner_status' => $owner?->status,
+            ]);
+
+            return;
+        }
+
+        // Re-verify AtomicDeployment feature on unauthenticated webhook-triggered deployments.
+        // Manual deployments are already authorized via FeatureGate (allowing Admin overrides).
+        if (
+            $this->deployment->trigger_type === 'webhook'
+            && ! app(FeatureGate::class)->allows($owner, PanelFeature::AtomicDeployment)
+        ) {
+            $this->deployment->update([
+                'status' => 'failed',
+                'error_summary' => 'Atomic deployment feature is not enabled on this hosting package.',
+                'finished_at' => now(),
+            ]);
+
+            Log::warning('Aborted webhook atomic deployment job: feature disabled on owner package.', [
+                'deployment_id' => $this->deployment->id,
+                'domain_id' => $this->config->domain_id,
+                'owner_id' => $owner->id,
+                'package_id' => $owner->package_id,
             ]);
 
             return;

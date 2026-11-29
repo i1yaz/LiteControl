@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\HostingPlans\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\HostingPlans\ValueObjects\PackageName;
 use App\Domains\HostingPlans\ValueObjects\ResourceQuotas;
@@ -13,13 +16,21 @@ class CreatePackageAction
         protected ?AuditLoggerInterface $auditLogger = null
     ) {}
 
+    /**
+     * @param  array<string, mixed>|null  $features
+     */
     public function handle(
         PackageName $name,
         ResourceQuotas $quotas,
         ?int $actorId,
         ?string $ipAddress,
+        ?array $features = null,
     ): Package {
-        $attributes = array_merge(['name' => $name->value], $quotas->toArray());
+        $attributes = array_merge(
+            ['name' => $name->value],
+            $quotas->toArray(),
+            ['features' => PanelFeature::normalize($features, PanelFeature::defaults())],
+        );
 
         $package = Package::create($attributes);
 

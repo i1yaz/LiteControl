@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\Identity\Models\User;
 use Illuminate\Database\Seeder;
@@ -21,6 +22,7 @@ class DatabaseSeeder extends Seeder
                 'max_databases' => 5,
                 'max_ftp_accounts' => 5,
                 'max_email_accounts' => 10,
+                'features' => PanelFeature::defaults(),
             ]
         );
 
@@ -34,6 +36,7 @@ class DatabaseSeeder extends Seeder
                 'max_databases' => 0,
                 'max_ftp_accounts' => 0,
                 'max_email_accounts' => 0,
+                'features' => PanelFeature::allEnabled(),
             ]
         );
 

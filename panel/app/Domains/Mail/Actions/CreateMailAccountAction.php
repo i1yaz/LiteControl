@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Domains\Mail\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\HostingPlans\Services\QuotaGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Mail\Models\MailAccount;
 use App\Domains\Mail\Models\MailAlias;
@@ -12,6 +15,7 @@ use App\Domains\Mail\Models\MailPendingPurge;
 use App\Domains\Mail\ValueObjects\EmailAddress;
 use App\Domains\Mail\ValueObjects\MailQuotaMb;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -19,6 +23,8 @@ final class CreateMailAccountAction
 {
     public function __construct(
         private readonly AuditLoggerInterface $auditLogger,
+        private readonly ?FeatureGate $featureGate = null,
+        private readonly ?QuotaGate $quotaGate = null,
     ) {}
 
     public function execute(
@@ -55,7 +61,7 @@ final class CreateMailAccountAction
             ]);
         }
 
-        $this->assertLimits($mailDomain, $quotaMb);
+        $this->assertLimits($actor, $mailDomain, $quotaMb);
 
         $passwordHash = self::hashPassword($password);
 
@@ -119,7 +125,7 @@ final class CreateMailAccountAction
             ->exists();
     }
 
-    private function assertLimits(MailDomain $mailDomain, MailQuotaMb $quotaMb): void
+    private function assertLimits(User $actor, MailDomain $mailDomain, MailQuotaMb $quotaMb): void
     {
         if ($mailDomain->max_accounts > 0 && $mailDomain->accounts()->count() >= $mailDomain->max_accounts) {
             throw ValidationException::withMessages([
@@ -128,22 +134,28 @@ final class CreateMailAccountAction
         }
 
         $owner = $mailDomain->user()->with('package')->first();
-        $package = $owner?->package;
+        if (! $owner instanceof User) {
+            return;
+        }
 
+        $context = new TenantContext(actor: $actor, owner: $owner);
+        $featureGate = $this->featureGate ?? app(FeatureGate::class);
+        $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
+
+        $featureGate->authorize($context, PanelFeature::Mail);
+        $quotaGate->assertCanCreate(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_EMAIL_ACCOUNTS,
+            currentActiveCount: $quotaGate->activeMailAccountCount($owner),
+            errorField: 'email',
+        );
+
+        $package = $owner->package;
         if (! $package) {
             return;
         }
 
         $userDomainIds = MailDomain::where('user_id', $owner->id)->pluck('id');
-
-        if ($package->max_email_accounts > 0) {
-            $currentCount = MailAccount::whereIn('mail_domain_id', $userDomainIds)->count();
-            if ($currentCount >= $package->max_email_accounts) {
-                throw ValidationException::withMessages([
-                    'email' => "Package limit of {$package->max_email_accounts} email accounts has been reached.",
-                ]);
-            }
-        }
 
         if ($package->disk_quota_mb > 0) {
             if ($quotaMb->isUnlimited()) {

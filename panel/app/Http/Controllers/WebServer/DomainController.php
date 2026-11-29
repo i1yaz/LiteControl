@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\WebServer;
 
 use App\Domains\Database\Models\Database;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
@@ -245,6 +246,7 @@ class DomainController extends Controller
             'totalSizeHuman' => $sizeHuman,
             'installedPhpVersions' => array_values($installedVersions),
             'activeTab' => $request->input('tab', 'overview'),
+            'ownerFeatures' => $domain->user ? app(FeatureGate::class)->forUser($domain->user) : [],
         ]);
     }
 

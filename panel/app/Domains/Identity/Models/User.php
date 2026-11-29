@@ -6,7 +6,9 @@ use App\Domains\Backup\Models\Backup;
 use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Identity\Enums\UserRole;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\WebServer\Models\Domain;
@@ -81,6 +83,11 @@ class User extends Authenticatable
     public function isSuspended(): bool
     {
         return ! $this->isActive();
+    }
+
+    public function hasFeature(PanelFeature $feature): bool
+    {
+        return app(FeatureGate::class)->allows($this, $feature);
     }
 
     public function hasTwoFactorEnabled(): bool

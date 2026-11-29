@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Models\Package;
 use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\SourceControl\Actions\CompleteGitHubAppManifestAction;
@@ -105,12 +107,27 @@ function createGitHubTestUser(?string $username = null): User
     static $seq = 1;
     $handle = $username ?? 'ghuser'.$seq++;
 
+    $package = Package::firstOrCreate(
+        ['name' => 'Default'],
+        [
+            'disk_quota_mb' => 2000,
+            'bandwidth_mb' => 20000,
+            'max_domains' => 5,
+            'max_subdomains' => 10,
+            'max_databases' => 5,
+            'max_ftp_accounts' => 5,
+            'max_email_accounts' => 10,
+            'features' => PanelFeature::defaults(),
+        ],
+    );
+
     return User::create([
         'name' => 'Test User '.$handle,
         'username' => $handle,
         'email' => "{$handle}@example.test",
         'password' => 'password',
         'role' => 'user',
+        'package_id' => $package->id,
     ]);
 }
 

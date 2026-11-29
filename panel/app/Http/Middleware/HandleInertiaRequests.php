@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\PanelConfig\Queries\ThemeManager;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
@@ -55,6 +56,7 @@ class HandleInertiaRequests extends Middleware
                     'theme' => $user->theme,
                 ] : null,
                 'is_impersonating' => (bool) $request->session()->has('impersonator_id'),
+                'features' => fn () => $user ? app(FeatureGate::class)->forUser($user) : [],
             ],
             'php' => [
                 'supported_versions' => PhpVersion::SUPPORTED,

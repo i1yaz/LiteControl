@@ -28,9 +28,9 @@ export const PANEL_NAVIGATION = [
         icon: 'domains',
         adminOnly: false,
         children: [
-            { id: 'domains.index', label: 'Domains', route: '/domains' },
-            { id: 'subdomains.index', label: 'Subdomains', route: '/subdomains' },
-            { id: 'source-control.index', label: 'Source Control', route: '/settings/source-control' },
+            { id: 'domains.index', label: 'Domains', route: '/domains', requiresFeature: 'domains' },
+            { id: 'subdomains.index', label: 'Subdomains', route: '/subdomains', requiresFeature: 'domains' },
+            { id: 'source-control.index', label: 'Source Control', route: '/settings/source-control', requiresFeature: 'atomic_deployment' },
         ],
     },
     {
@@ -57,13 +57,14 @@ export const PANEL_NAVIGATION = [
         icon: 'database',
         adminOnly: false,
         children: [
-            { id: 'databases.index', label: 'MySQL Engines', route: '/databases' },
-            { id: 'databases.pma', label: 'phpMyAdmin', route: '/phpmyadmin/sso', external: true },
+            { id: 'databases.index', label: 'MySQL Engines', route: '/databases', requiresFeature: 'databases' },
+            { id: 'databases.pma', label: 'phpMyAdmin', route: '/phpmyadmin/sso', external: true, adminOnly: true },
             {
                 id: 'ftp.index',
                 label: 'FTP',
                 route: '/ftp',
                 requiresModule: 'ftp',
+                requiresFeature: 'ftp',
                 inactiveFallback: {
                     id: 'ftp.install',
                     label: 'Install FTP',
@@ -79,8 +80,8 @@ export const PANEL_NAVIGATION = [
         icon: 'files',
         adminOnly: false,
         children: [
-            { id: 'files.index', label: 'File Explorer', route: '/files' },
-            { id: 'backups.index', label: 'Snapshots & Backup', route: '/backups' },
+            { id: 'files.index', label: 'File Explorer', route: '/files', requiresFeature: 'file_manager' },
+            { id: 'backups.index', label: 'Snapshots & Backup', route: '/backups', requiresFeature: 'backups' },
         ],
     },
     {
@@ -89,9 +90,9 @@ export const PANEL_NAVIGATION = [
         icon: 'php',
         adminOnly: false,
         children: [
-            { id: 'php.manager', label: 'MultiPHP Manager', route: '/php/manager' },
-            { id: 'php.ini', label: 'INI Directives', route: '/php/ini' },
-            { id: 'php.extensions', label: 'Extensions', route: '/php/extensions' },
+            { id: 'php.manager', label: 'MultiPHP Manager', route: '/php/manager', requiresFeature: 'php_settings' },
+            { id: 'php.ini', label: 'INI Directives', route: '/php/ini', requiresFeature: 'php_settings' },
+            { id: 'php.extensions', label: 'Extensions', route: '/php/extensions', requiresFeature: 'php_settings' },
             { id: 'php.versions', label: 'PHP Version', route: '/php/versions', adminOnly: true },
         ],
     },
@@ -128,7 +129,7 @@ export const PANEL_NAVIGATION = [
         icon: 'security',
         adminOnly: false,
         children: [
-            { id: 'security.ssl', label: 'SSL Certificates', route: '/security/ssl' },
+            { id: 'security.ssl', label: 'SSL Certificates', route: '/security/ssl', requiresFeature: 'ssl' },
             { id: 'security.ufw', label: 'UFW Packet Filter', route: '/security/ufw', adminOnly: true },
             { id: 'security.port', label: 'Port Firewall', route: '/security/port', adminOnly: true },
             { id: 'security.modsecurity', label: 'ModSecurity WAF', route: '/security/modsecurity', adminOnly: true },
@@ -154,6 +155,7 @@ export const PANEL_NAVIGATION = [
         icon: 'email',
         adminOnly: false,
         requiresModule: 'mail_core',
+        requiresFeature: 'mail',
         inactiveFallback: {
             id: 'email.install',
             label: 'Install Mail Stack',

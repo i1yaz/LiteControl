@@ -5,6 +5,7 @@ namespace App\Http\Controllers\HostingPlans;
 use App\Domains\HostingPlans\Actions\CreatePackageAction;
 use App\Domains\HostingPlans\Actions\DeletePackageAction;
 use App\Domains\HostingPlans\Actions\UpdatePackageAction;
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\HostingPlans\ValueObjects\PackageName;
 use App\Domains\HostingPlans\ValueObjects\ResourceQuotas;
@@ -33,6 +34,7 @@ class PackageController extends Controller
 
         return Inertia::render('HostingPlans/Index', [
             'packages' => $packages,
+            'availableFeatures' => PanelFeature::catalog(),
         ]);
     }
 
@@ -50,6 +52,8 @@ class PackageController extends Controller
             'max_databases' => ['required', 'integer', 'min:0', 'max:1000'],
             'max_ftp_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
             'max_email_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
+            'features' => ['nullable', 'array'],
+            'features.*' => ['boolean'],
         ]);
 
         $package = $this->createPackage->handle(
@@ -57,6 +61,7 @@ class PackageController extends Controller
             ResourceQuotas::fromArray($validated),
             Auth::id(),
             $request->ip(),
+            $validated['features'] ?? null,
         );
 
         return redirect()->route('packages.index')->with('success', "Package '{$package->name}' created.");
@@ -76,6 +81,8 @@ class PackageController extends Controller
             'max_databases' => ['required', 'integer', 'min:0', 'max:1000'],
             'max_ftp_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
             'max_email_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
+            'features' => ['nullable', 'array'],
+            'features.*' => ['boolean'],
         ]);
 
         $this->updatePackage->handle(
@@ -84,6 +91,7 @@ class PackageController extends Controller
             ResourceQuotas::fromArray($validated),
             Auth::id(),
             $request->ip(),
+            $validated['features'] ?? null,
         );
 
         return redirect()->route('packages.index')->with('success', "Package '{$package->name}' updated.");

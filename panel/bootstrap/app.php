@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureAdmin;
 use App\Http\Middleware\EnsureModuleInstalled;
+use App\Http\Middleware\EnsurePackageFeature;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetLocale;
@@ -30,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active' => EnsureUserIsActive::class,
             'admin' => EnsureAdmin::class,
+            'feature' => EnsurePackageFeature::class,
             'module' => EnsureModuleInstalled::class,
         ]);
     })

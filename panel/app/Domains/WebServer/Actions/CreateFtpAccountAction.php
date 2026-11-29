@@ -2,8 +2,12 @@
 
 namespace App\Domains\WebServer\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\HostingPlans\Services\QuotaGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Contracts\FtpDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use App\Domains\WebServer\Models\FtpAccount;
@@ -16,6 +20,8 @@ class CreateFtpAccountAction
     public function __construct(
         protected FtpDriverInterface $ftpDriver,
         protected ?AuditLoggerInterface $auditLogger = null,
+        protected ?FeatureGate $featureGate = null,
+        protected ?QuotaGate $quotaGate = null,
     ) {}
 
     /**
@@ -27,13 +33,18 @@ class CreateFtpAccountAction
     {
         $actor = $actor ?? Auth::user() ?? $domain->user;
         $user = $domain->user;
+        $context = new TenantContext(actor: $actor, owner: $user);
 
-        if (! $actor->isAdmin() && $user->package) {
-            $currentFtpCount = FtpAccount::where('user_id', $user->id)->count();
-            if ($currentFtpCount >= $user->package->max_ftp_accounts) {
-                throw new RuntimeException("Package FTP account limit reached ({$user->package->max_ftp_accounts}).");
-            }
-        }
+        $featureGate = $this->featureGate ?? app(FeatureGate::class);
+        $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
+
+        $featureGate->authorize($context, PanelFeature::Ftp);
+        $quotaGate->assertCanCreate(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_FTP_ACCOUNTS,
+            currentActiveCount: $quotaGate->activeFtpAccountCount($user),
+            errorField: 'username',
+        );
 
         $rawUsername = strtolower(trim($data['username']));
         $prefix = $user->username.'_';

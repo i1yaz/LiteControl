@@ -9,6 +9,11 @@ export function useNavigation() {
     const isAdmin = computed(() => user.value?.role === 'admin');
     const activeModules = computed(() => page.props.active_modules || {});
     const isModuleActive = (moduleKey) => Boolean(activeModules.value?.[moduleKey]);
+    const authFeatures = computed(() => page.props.auth?.features || {});
+    const hasFeature = (featureKey) => {
+        if (!featureKey || isAdmin.value) return true;
+        return Boolean(authFeatures.value?.[featureKey]);
+    };
     const currentUrl = computed(() => page.url);
 
     const isRouteActive = (routeUrl) => {
@@ -57,10 +62,10 @@ export function useNavigation() {
         return false;
     };
 
-    // Filter navigation tree based on user role and active modules
+    // Filter navigation tree based on user role, active modules, and package features
     const filteredNavigation = computed(() => {
         return PANEL_NAVIGATION
-            .filter(item => !item.adminOnly || isAdmin.value)
+            .filter(item => (!item.adminOnly || isAdmin.value) && hasFeature(item.requiresFeature))
             .map(item => {
                 if (item.requiresModule && !isModuleActive(item.requiresModule)) {
                     if (!item.inactiveFallback) {
@@ -76,7 +81,7 @@ export function useNavigation() {
                 }
                 if (!item.children) return item;
                 const filteredChildren = item.children
-                    .filter(child => !child.adminOnly || isAdmin.value)
+                    .filter(child => (!child.adminOnly || isAdmin.value) && hasFeature(child.requiresFeature))
                     .map(child => {
                         if (child.requiresModule && !isModuleActive(child.requiresModule)) {
                             if (!child.inactiveFallback) {

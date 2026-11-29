@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Api;
 use App\Domains\Deployment\Jobs\RunAtomicDeploymentJob;
 use App\Domains\Deployment\Models\DomainDeployment;
 use App\Domains\Deployment\Models\DomainDeploymentConfig;
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,6 +39,16 @@ class DeploymentWebhookController extends Controller
             ]);
 
             return response()->json(['error' => 'Account is suspended.'], 403);
+        }
+
+        if (! app(FeatureGate::class)->allows($owner, PanelFeature::AtomicDeployment)) {
+            Log::warning('Blocked deployment webhook: atomic deployment feature disabled on owner package.', [
+                'domain_id' => $config->domain_id,
+                'owner_id' => $owner->id,
+                'package_id' => $owner->package_id,
+            ]);
+
+            return response()->json(['error' => 'Atomic deployment feature is not enabled for this account.'], 403);
         }
 
         $ref = (string) $request->input('ref', '');

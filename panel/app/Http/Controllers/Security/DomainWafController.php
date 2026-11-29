@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Security;
 
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Security\Actions\GetWafStatusAction;
 use App\Domains\Security\Actions\QueryWafAuditLogsAction;
 use App\Domains\Security\Actions\UpdateDomainWafConfigAction;
@@ -39,7 +40,7 @@ class DomainWafController extends Controller
     {
         Gate::authorize('view', $domain);
 
-        $domain->loadMissing('user:id,username');
+        $domain->loadMissing('user.package');
 
         $engineError = null;
         try {
@@ -83,6 +84,7 @@ class DomainWafController extends Controller
             'engine' => $engine,
             'capabilities' => $engine['capabilities'],
             'engineError' => $engineError,
+            'ownerFeatures' => $domain->user ? app(FeatureGate::class)->forUser($domain->user) : [],
             'globalSettings' => [
                 'mode' => $serverMode->value,
                 'paranoia_level' => (int) $globalSettings->paranoia_level,

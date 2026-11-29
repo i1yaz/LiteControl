@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domains\Identity\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Jobs\SyncUserPackageCapabilitiesJob;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\Identity\Contracts\UserDriverInterface;
 use App\Domains\Identity\Models\User;
@@ -26,6 +28,7 @@ class UpdateUserAction
     public function handle(User $user, array $data, ?User $actor = null, ?string $ipAddress = null): User
     {
         $username = new LinuxUsername($user->username);
+        $previousPackage = $user->package;
         $packageChanged = (int) $user->package_id !== (int) $data['package_id'];
         $newPackage = null;
 
@@ -59,6 +62,21 @@ class UpdateUserAction
 
             $user->save();
         });
+
+        if ($packageChanged && $newPackage instanceof Package && ! $user->isAdmin()) {
+            $revokedOsFeatures = [];
+            foreach (PanelFeature::osBacked() as $osFeature) {
+                $wasEnabled = $previousPackage instanceof Package && $previousPackage->hasFeature($osFeature);
+                $isEnabled = $newPackage->hasFeature($osFeature);
+                if ($wasEnabled && ! $isEnabled) {
+                    $revokedOsFeatures[] = $osFeature->value;
+                }
+            }
+
+            if ($revokedOsFeatures !== []) {
+                SyncUserPackageCapabilitiesJob::dispatch((int) $user->id, $revokedOsFeatures);
+            }
+        }
 
         if ($actor) {
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([

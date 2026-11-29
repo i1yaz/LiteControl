@@ -2,8 +2,12 @@
 
 namespace App\Domains\WebServer\Actions;
 
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\HostingPlans\Services\QuotaGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Jobs\IssueSslJob;
@@ -21,6 +25,8 @@ class CreateDomainAction
         protected VhostDriverInterface $vhostDriver,
         protected SslDriverInterface $sslDriver,
         protected ?AuditLoggerInterface $auditLogger = null,
+        protected ?FeatureGate $featureGate = null,
+        protected ?QuotaGate $quotaGate = null,
     ) {}
 
     /**
@@ -36,21 +42,18 @@ class CreateDomainAction
     public function handle(User $user, array $data, ?User $actor = null): array
     {
         $actor = $actor ?? Auth::user() ?? $user;
+        $context = new TenantContext(actor: $actor, owner: $user);
 
-        if (! $actor->isAdmin()) {
-            $user->loadMissing('package');
-            if ($user->package) {
-                $currentDomainCount = Domain::where('user_id', $user->id)
-                    ->where('type', '!=', 'subdomain')
-                    ->count();
+        $featureGate = $this->featureGate ?? app(FeatureGate::class);
+        $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
 
-                if ($currentDomainCount >= $user->package->max_domains) {
-                    throw ValidationException::withMessages([
-                        'domain' => "Package limit reached: your package allows a maximum of {$user->package->max_domains} domains.",
-                    ]);
-                }
-            }
-        }
+        $featureGate->authorize($context, PanelFeature::Domains);
+        $quotaGate->assertCanCreate(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_DOMAINS,
+            currentActiveCount: $quotaGate->activeDomainCount($user),
+            errorField: 'domain',
+        );
 
         $domainName = strtolower(trim($data['domain']));
         $phpVersion = $data['php_version'] ?? '83';

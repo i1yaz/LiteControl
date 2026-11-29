@@ -12,6 +12,7 @@ use App\Domains\Deployment\Models\DomainDeployment;
 use App\Domains\Deployment\Models\DomainDeploymentConfig;
 use App\Domains\Deployment\Services\DeploymentPipelineService;
 use App\Domains\Deployment\Services\DeploymentPresetService;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\SourceControl\Actions\BindDomainSourceControlAction;
 use App\Domains\SourceControl\Actions\EvaluatePanelUrlGateAction;
@@ -113,12 +114,15 @@ class DomainDeploymentController extends Controller
             ? ($config->git_provider_id !== null && ! empty($config->remote_repo_id))
             : (! empty($config->repo_url) || $hasManualCredentials);
 
+        $domain->loadMissing('user.package');
+
         return Inertia::render('Domains/Deployment/Index', [
             'domain' => $domain,
             'config' => $config,
             'pipeline' => $getPipeline->execute($config),
             'deployments' => $deployments,
             'presets' => $presets->all(),
+            'ownerFeatures' => $domain->user ? app(FeatureGate::class)->forUser($domain->user) : [],
             'sourceControl' => [
                 'gate' => $gate->toArray(),
                 'panel_ssl_url' => "/security/panel-ssl?return_to=/domains/{$domain->id}/deploy",

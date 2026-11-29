@@ -5,12 +5,15 @@ namespace App\Domains\Database\Actions;
 use App\Domains\Database\Contracts\DatabaseDriverInterface;
 use App\Domains\Database\Models\Database;
 use App\Domains\Database\ValueObjects\DatabaseName;
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\HostingPlans\Services\QuotaGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\Shared\Contracts\DomainOwnershipCheckerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 class CreateDatabaseAction
 {
@@ -18,6 +21,8 @@ class CreateDatabaseAction
         protected DatabaseDriverInterface $databaseDriver,
         protected ?AuditLoggerInterface $auditLogger = null,
         protected ?DomainOwnershipCheckerInterface $domainOwnershipChecker = null,
+        protected ?FeatureGate $featureGate = null,
+        protected ?QuotaGate $quotaGate = null,
     ) {}
 
     /**
@@ -25,16 +30,18 @@ class CreateDatabaseAction
      */
     public function handle(DatabaseName $dbName, User $targetUser, User $actor, ?int $domainId = null, ?string $ipAddress = null): Database
     {
-        $targetUser->loadMissing('package');
+        $context = new TenantContext(actor: $actor, owner: $targetUser);
 
-        if (! $actor->isAdmin() && $targetUser->package) {
-            $currentDbCount = Database::where('user_id', $targetUser->id)->count();
-            if ($currentDbCount >= $targetUser->package->max_databases) {
-                throw ValidationException::withMessages([
-                    'db_name' => "Package limit reached: your package allows up to {$targetUser->package->max_databases} databases.",
-                ]);
-            }
-        }
+        $featureGate = $this->featureGate ?? app(FeatureGate::class);
+        $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
+
+        $featureGate->authorize($context, PanelFeature::Databases, ipAddress: $ipAddress);
+        $quotaGate->assertCanCreate(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_DATABASES,
+            currentActiveCount: $quotaGate->activeDatabaseCount($targetUser),
+            errorField: 'db_name',
+        );
 
         if ($domainId !== null) {
             $ownsDomain = ($this->domainOwnershipChecker ?? app(DomainOwnershipCheckerInterface::class))

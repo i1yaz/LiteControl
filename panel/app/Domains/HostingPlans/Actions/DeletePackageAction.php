@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\HostingPlans\Actions;
 
 use App\Domains\HostingPlans\Models\Package;
@@ -17,8 +19,8 @@ class DeletePackageAction
         ?int $actorId,
         ?string $ipAddress,
     ): string {
-        if ($package->users()->count() > 0) {
-            throw new DomainException("Cannot delete package '{$package->name}' because it has active users assigned.");
+        if ($package->users()->exists()) {
+            throw new DomainException("Cannot delete package '{$package->name}' because it still has assigned users.");
         }
 
         $name = $package->name;

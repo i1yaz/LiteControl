@@ -11,7 +11,19 @@ import { Package, Plus, Edit2, Trash2, Users, HardDrive, Activity, Globe, Databa
 
 const props = defineProps({
     packages: Array,
+    availableFeatures: {
+        type: Array,
+        default: () => [],
+    },
 });
+
+const buildDefaultFeatures = () => {
+    const map = {};
+    for (const item of props.availableFeatures || []) {
+        map[item.key] = Boolean(item.default);
+    }
+    return map;
+};
 
 const showModal = shallowRef(false);
 const isEditing = shallowRef(false);
@@ -26,12 +38,14 @@ const form = useForm({
     max_databases: 5,
     max_ftp_accounts: 5,
     max_email_accounts: 10,
+    features: buildDefaultFeatures(),
 });
 
 const openCreateModal = () => {
     isEditing.value = false;
     editingId.value = null;
     form.reset();
+    form.features = buildDefaultFeatures();
     showModal.value = true;
 };
 
@@ -46,6 +60,11 @@ const openEditModal = (pkg) => {
     form.max_databases = pkg.max_databases;
     form.max_ftp_accounts = pkg.max_ftp_accounts;
     form.max_email_accounts = pkg.max_email_accounts;
+    const nextFeatures = {};
+    for (const item of props.availableFeatures || []) {
+        nextFeatures[item.key] = pkg.features?.[item.key] === true;
+    }
+    form.features = nextFeatures;
     showModal.value = true;
 };
 
@@ -252,6 +271,26 @@ const deletePackage = async (id, name, usersCount) => {
                             required
                             :label="__('Databases')"
                         />
+                    </div>
+                </div>
+
+                <div v-if="availableFeatures.length > 0" class="pt-2 border-t border-theme-border">
+                    <label class="block text-xs font-semibold uppercase tracking-wide text-theme-text-muted mb-2">
+                        {{ __('Enabled Features') }}
+                    </label>
+                    <div class="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                        <label
+                            v-for="feat in availableFeatures"
+                            :key="feat.key"
+                            class="flex items-center gap-2 p-2 rounded-theme-md bg-theme-bg-surface border border-theme-border-subtle cursor-pointer text-xs text-theme-text-primary"
+                        >
+                            <input
+                                v-model="form.features[feat.key]"
+                                type="checkbox"
+                                class="rounded border-theme-border text-theme-accent focus:ring-theme-accent"
+                            />
+                            <span>{{ feat.label }}</span>
+                        </label>
                     </div>
                 </div>
 

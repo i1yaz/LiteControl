@@ -7,6 +7,8 @@ namespace App\Domains\Deployment\Infrastructure;
 use App\Domains\Deployment\Actions\DispatchDomainDeploymentAction;
 use App\Domains\Deployment\Models\DomainDeployment;
 use App\Domains\Deployment\Models\DomainDeploymentConfig;
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\SourceControl\Contracts\ProviderDeploymentWebhookBridgeInterface;
 use App\Domains\SourceControl\Enums\SourceMode;
 use Illuminate\Support\Facades\Cache;
@@ -75,7 +77,7 @@ class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebho
         ?string $commitAuthor = null,
     ): array {
         $configs = DomainDeploymentConfig::query()
-            ->with(['domain:id,user_id,domain', 'domain.user:id,status'])
+            ->with(['domain:id,user_id,domain', 'domain.user:id,status,role,package_id'])
             ->where('source_mode', SourceMode::Provider->value)
             ->where('git_provider_id', $gitProviderId)
             ->where('remote_repo_id', $remoteRepoId)
@@ -111,6 +113,17 @@ class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebho
                     'domain_id' => $config->domain_id,
                     'owner_id' => $domain->user_id,
                     'owner_status' => $domain->user?->status,
+                ]);
+
+                continue;
+            }
+
+            if (! app(FeatureGate::class)->allows($domain->user, PanelFeature::AtomicDeployment)) {
+                Log::warning('Blocked provider webhook deployment: atomic deployment feature disabled on domain owner package.', [
+                    'git_provider_id' => $gitProviderId,
+                    'domain_id' => $config->domain_id,
+                    'owner_id' => $domain->user_id,
+                    'package_id' => $domain->user->package_id,
                 ]);
 
                 continue;
