@@ -95,7 +95,7 @@ it('issues standalone mail.{domain} TLS and automatically syncs SNI via Phase 7 
         'email' => 'tenant@standalone-tls.example.com',
     ]);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'standalone-tls.example.com',
         'ownership_source' => 'dns_txt',
@@ -132,7 +132,7 @@ it('does not emit SslCertificateIssued when standalone TLS CLI issuance fails', 
         'username' => 'tenant_fail_tls',
         'role' => 'user',
     ]);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'fail-tls.example.com',
         'ownership_source' => 'dns_txt',

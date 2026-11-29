@@ -6,11 +6,14 @@ namespace App\Http\Requests\SourceControl;
 
 use App\Domains\SourceControl\ValueObjects\GitHubOrgName;
 use App\Domains\SourceControl\ValueObjects\SafeReturnPath;
+use App\Http\Requests\Concerns\ResolvesTargetOwner;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 
 class InitiateGitHubManifestRequest extends FormRequest
 {
+    use ResolvesTargetOwner;
+
     public function authorize(): bool
     {
         return $this->user() !== null;
@@ -21,9 +24,8 @@ class InitiateGitHubManifestRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
+        return array_merge([
             'label' => ['nullable', 'string', 'max:120'],
-            'owner_user_id' => ['nullable', 'integer', 'exists:users,id'],
             'org_name' => [
                 'nullable',
                 'string',
@@ -51,6 +53,6 @@ class InitiateGitHubManifestRequest extends FormRequest
                     }
                 },
             ],
-        ];
+        ], $this->targetOwnerRules('owner_user_id', requiredForAdmin: false));
     }
 }

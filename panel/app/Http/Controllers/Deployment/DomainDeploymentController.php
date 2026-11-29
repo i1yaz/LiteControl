@@ -12,6 +12,7 @@ use App\Domains\Deployment\Models\DomainDeployment;
 use App\Domains\Deployment\Models\DomainDeploymentConfig;
 use App\Domains\Deployment\Services\DeploymentPipelineService;
 use App\Domains\Deployment\Services\DeploymentPresetService;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\SourceControl\Actions\BindDomainSourceControlAction;
 use App\Domains\SourceControl\Actions\EvaluatePanelUrlGateAction;
 use App\Domains\SourceControl\Actions\SwitchDomainSourceModeAction;
@@ -60,14 +61,8 @@ class DomainDeploymentController extends Controller
 
         $gate = $evaluateGate->handle(requestHost: $request->getHost());
 
-        $viewer = $request->user();
-        $allowedOwnerIds = [(int) $domain->user_id];
-        if ($viewer !== null && $viewer->isAdmin() && ! in_array((int) $viewer->id, $allowedOwnerIds, true)) {
-            $allowedOwnerIds[] = (int) $viewer->id;
-        }
-
         $providersQuery = GitProvider::query()
-            ->whereIn('user_id', $allowedOwnerIds)
+            ->where('user_id', $domain->ownerId())
             ->where(function ($query) use ($config): void {
                 $query->where('status', GitProviderStatus::Active->value);
                 if ($config->git_provider_id !== null) {
@@ -143,6 +138,7 @@ class DomainDeploymentController extends Controller
         BindDomainSourceControlAction $action,
     ): RedirectResponse {
         $validated = $request->validated();
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
         $provider = GitProvider::query()->findOrFail((int) $validated['git_provider_id']);
 
         Gate::authorize('bind', $provider);
@@ -164,9 +160,9 @@ class DomainDeploymentController extends Controller
             ->all();
 
         $result = $action->handle(
-            actor: $request->user(),
+            actor: $context->actor,
             domainId: (int) $domain->id,
-            domainUserId: (int) $domain->user_id,
+            domainUserId: (int) $context->owner->id,
             domainName: (string) $domain->domain,
             provider: $provider,
             remoteRepoId: (string) $validated['remote_repo_id'],
@@ -202,6 +198,7 @@ class DomainDeploymentController extends Controller
         SwitchDomainSourceModeAction $action,
     ): RedirectResponse {
         $validated = $request->validated();
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
         $targetMode = SourceMode::from((string) $validated['target_mode']);
 
         $provider = null;
@@ -211,9 +208,9 @@ class DomainDeploymentController extends Controller
         }
 
         $result = $action->handle(
-            actor: $request->user(),
+            actor: $context->actor,
             domainId: (int) $domain->id,
-            domainUserId: (int) $domain->user_id,
+            domainUserId: (int) $context->owner->id,
             domainName: (string) $domain->domain,
             targetMode: $targetMode,
             confirmClearManualCredentials: (bool) ($validated['confirm_clear_credentials'] ?? false),
@@ -297,8 +294,9 @@ class DomainDeploymentController extends Controller
         return back()->with('success', 'SSH deploy key generated. Add the public key to your Git repository.');
     }
 
-    public function deploy(Domain $domain): RedirectResponse
+    public function deploy(Request $request, Domain $domain): RedirectResponse
     {
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
         $config = DomainDeploymentConfig::where('domain_id', $domain->id)->firstOrFail();
 
         if ($config->mode !== 'atomic') {
@@ -314,7 +312,7 @@ class DomainDeploymentController extends Controller
             'release_id' => now()->format('Ymd_His'),
             'branch' => $config->branch,
             'trigger_type' => 'manual',
-            'triggered_by' => auth()->id(),
+            'triggered_by' => $context->actor->id,
             'status' => 'queued',
         ]);
 
@@ -325,8 +323,6 @@ class DomainDeploymentController extends Controller
 
     public function rollback(Domain $domain, DomainDeployment $deployment, RollbackDeploymentAction $action): RedirectResponse
     {
-        abort_unless($deployment->domain_id === $domain->id, 404);
-
         $action->execute($domain, $deployment);
 
         return back()->with('success', "Rolled back to release {$deployment->release_id}.");
@@ -334,8 +330,6 @@ class DomainDeploymentController extends Controller
 
     public function cancel(Domain $domain, DomainDeployment $deployment): RedirectResponse
     {
-        abort_unless($deployment->domain_id === $domain->id, 404);
-
         if (! in_array($deployment->status, ['queued', 'running'], true)) {
             return back()->with('success', "Deployment {$deployment->release_id} is already {$deployment->status}.");
         }
@@ -363,8 +357,6 @@ class DomainDeploymentController extends Controller
 
     public function log(Domain $domain, DomainDeployment $deployment): JsonResponse
     {
-        abort_unless($deployment->domain_id === $domain->id, 404);
-
         $content = '';
         if ($deployment->log_path && File::exists($deployment->log_path)) {
             $content = File::get($deployment->log_path);

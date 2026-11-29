@@ -9,6 +9,7 @@ use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class CreateSubdomainAction
@@ -33,6 +34,22 @@ class CreateSubdomainAction
         $subdomainFqdn = "{$prefix}.{$parentDomain->domain}";
 
         $owner = $parentDomain->user;
+
+        if (! $actor->isAdmin()) {
+            $owner->loadMissing('package');
+            if ($owner->package) {
+                $currentSubCount = Domain::where('user_id', $parentDomain->user_id)
+                    ->where('type', 'subdomain')
+                    ->count();
+
+                if ($currentSubCount >= $owner->package->max_subdomains) {
+                    throw ValidationException::withMessages([
+                        'subdomain_prefix' => "Subdomain limit reached ({$owner->package->max_subdomains}).",
+                    ]);
+                }
+            }
+        }
+
         $phpVersion = $options['php_version'] ?? $parentDomain->php_version ?? '83';
         $publicSubpath = trim($options['public_path'] ?? '', " /\t\n\r\0\x0B");
 
@@ -51,8 +68,7 @@ class CreateSubdomainAction
         }
 
         $domain = DB::transaction(function () use ($parentDomain, $owner, $subdomainFqdn, $phpVersion, $docRoot, $publicSubpath, $actor) {
-            $domain = Domain::create([
-                'user_id' => $parentDomain->user_id,
+            $domain = new Domain([
                 'parent_domain_id' => $parentDomain->id,
                 'domain' => $subdomainFqdn,
                 'type' => 'subdomain',
@@ -62,6 +78,8 @@ class CreateSubdomainAction
                 'ssl_enabled' => false,
                 'status' => 'active',
             ]);
+            $domain->user_id = $parentDomain->user_id;
+            $domain->save();
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

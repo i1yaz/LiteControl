@@ -49,7 +49,7 @@ class DatabaseActionsTest extends TestCase
             'username' => 'testuser',
         ]);
 
-        $this->database = Database::create([
+        $this->database = Database::forceCreate([
             'user_id' => $this->user->id,
             'db_name' => 'testuser_app',
             'size_bytes' => 0,
@@ -102,7 +102,7 @@ class DatabaseActionsTest extends TestCase
 
     public function test_delete_protected_database_fails(): void
     {
-        $protectedDb = Database::create([
+        $protectedDb = Database::forceCreate([
             'user_id' => $this->user->id,
             'db_name' => 'mysql',
             'size_bytes' => 0,

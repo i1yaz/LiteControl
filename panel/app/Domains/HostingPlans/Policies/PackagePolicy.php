@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\HostingPlans\Policies;
 
 use App\Domains\HostingPlans\Models\Package;
@@ -19,7 +21,7 @@ class PackagePolicy
 
     public function create(User $user): bool
     {
-        return $user->isAdmin() || $user->isReseller();
+        return $user->isAdmin();
     }
 
     public function update(User $user, Package $package): bool

@@ -42,7 +42,7 @@ class DomainActionsTest extends TestCase
             'username' => 'testuser',
         ]);
 
-        $this->domain = Domain::create([
+        $this->domain = Domain::forceCreate([
             'user_id' => $this->user->id,
             'domain' => 'example.com',
             'type' => 'primary',

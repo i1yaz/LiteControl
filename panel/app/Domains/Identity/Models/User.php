@@ -7,6 +7,7 @@ use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\HostingPlans\Models\Package;
+use App\Domains\Identity\Enums\UserRole;
 use App\Domains\WebServer\Models\Domain;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -56,17 +57,18 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
             'password' => 'hashed',
+            'role' => UserRole::class,
         ];
     }
 
     public function isAdmin(): bool
     {
-        return $this->role === 'admin';
+        return $this->role === UserRole::Admin;
     }
 
     public function isReseller(): bool
     {
-        return $this->role === 'reseller';
+        return $this->role === UserRole::Reseller;
     }
 
     public function hasTwoFactorEnabled(): bool

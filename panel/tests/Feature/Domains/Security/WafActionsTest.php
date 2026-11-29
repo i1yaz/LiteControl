@@ -104,7 +104,7 @@ test('UpdateGlobalWafConfigAction applies OS-first, persists settings, and rolls
 
 test('UpdateDomainWafConfigAction enforces mode cap, allocates modsec IDs, and rolls back on CLI failure', function () {
     $user = User::factory()->create(['username' => 'tenant1', 'role' => 'user']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'site-a.test',
         'document_root' => '/home/u1/public_html',
@@ -169,7 +169,7 @@ test('UpdateDomainWafConfigAction enforces mode cap, allocates modsec IDs, and r
 
 test('QueryWafAuditLogsAction pins domain filter when scoped to a tenant domain', function () {
     $user = User::factory()->create(['username' => 'tenant2', 'role' => 'user']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'tenant-a.test',
         'document_root' => '/home/u1/public_html',

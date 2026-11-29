@@ -21,7 +21,7 @@ it('renders Mail/Dkim/Index scoped to tenant, omits private_key_path, and return
     $tenantA = User::factory()->create(['username' => 'dkimtenanta', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'dkimtenantb', 'role' => 'user']);
 
-    $domainA = MailDomain::create([
+    $domainA = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'alpha.org',
         'ownership_source' => 'webserver',
@@ -31,7 +31,7 @@ it('renders Mail/Dkim/Index scoped to tenant, omits private_key_path, and return
         'max_accounts' => 25,
     ]);
 
-    $domainB = MailDomain::create([
+    $domainB = MailDomain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'beta.org',
         'ownership_source' => 'webserver',
@@ -97,7 +97,7 @@ it('renders Mail/Dkim/Index scoped to tenant, omits private_key_path, and return
 it('exposes powerdns_active = true when powerdns module is active', function (): void {
     $tenant = User::factory()->create(['username' => 'dkimpdns', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'pdns.org',
         'ownership_source' => 'webserver',
@@ -129,7 +129,7 @@ it('generates and rotates DKIM keys and blocks unauthorized tenants', function (
     $tenantA = User::factory()->create(['username' => 'dkimowner', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'dkimother', 'role' => 'user']);
 
-    $domainA = MailDomain::create([
+    $domainA = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'rotate.org',
         'ownership_source' => 'webserver',
@@ -178,7 +178,7 @@ it('populates Mail Host (IPv4) A record with the resolved server IPv4 address', 
 
     $tenant = User::factory()->create(['username' => 'dkimip', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'ipcheck.org',
         'ownership_source' => 'webserver',
@@ -216,7 +216,7 @@ it('verifies DKIM DNS record via POST /email/dkim/{key}/verify for owner and adm
     $other = User::factory()->create(['username' => 'dkimverother', 'role' => 'user']);
     $admin = User::factory()->create(['username' => 'dkimveradmin', 'role' => 'admin']);
 
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'verifycheck.top',
         'ownership_source' => 'webserver',
@@ -287,7 +287,7 @@ it('verifies all required mail DNS records (A, MX, SPF, DKIM, DMARC, CNAME, MTA-
     $owner = User::factory()->create(['username' => 'dnsallowner', 'role' => 'user']);
     $other = User::factory()->create(['username' => 'dnsallother', 'role' => 'user']);
 
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'algiosofts.top',
         'ownership_source' => 'webserver',

@@ -33,7 +33,7 @@ it('scopes mail domains to the authenticated tenant and exposes required props',
     $tenantA = User::factory()->create(['username' => 'tenanta', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'tenantb', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'alpha.org',
         'ownership_source' => 'webserver',
@@ -43,7 +43,7 @@ it('scopes mail domains to the authenticated tenant and exposes required props',
         'outbound_hourly_limit' => 200,
     ]);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'beta.org',
         'ownership_source' => 'webserver',
@@ -53,7 +53,7 @@ it('scopes mail domains to the authenticated tenant and exposes required props',
         'outbound_hourly_limit' => 100,
     ]);
 
-    Domain::create([
+    Domain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'available-a.org',
         'type' => 'primary',
@@ -62,7 +62,7 @@ it('scopes mail domains to the authenticated tenant and exposes required props',
         'status' => 'active',
     ]);
 
-    Domain::create([
+    Domain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'available-b.org',
         'type' => 'primary',
@@ -89,7 +89,7 @@ it('shows admin override capability and all domains for admins', function () {
     $admin = User::factory()->create(['username' => 'admin1', 'role' => 'admin']);
     $tenant = User::factory()->create(['username' => 'tenant1', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'tenant-domain.org',
         'ownership_source' => 'webserver',
@@ -170,7 +170,7 @@ it('allows owner to update domain defaults and forbids other tenants', function 
     $tenantA = User::factory()->create(['username' => 'owner1', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'other1', 'role' => 'user']);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'owner-domain.org',
         'ownership_source' => 'webserver',
@@ -309,7 +309,7 @@ it('issues standalone HTTP-01 TLS for a dns_txt domain owner and forbids other t
     $owner = User::factory()->create(['username' => 'tlsowner', 'role' => 'user']);
     $other = User::factory()->create(['username' => 'tlsother', 'role' => 'user']);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'tls-standalone.org',
         'ownership_source' => 'dns_txt',
@@ -347,7 +347,7 @@ it('deletes a mail domain with its accounts, aliases, DKIM keys, and dispatches 
     $owner = User::factory()->create(['username' => 'delowner', 'role' => 'user']);
     $other = User::factory()->create(['username' => 'delother', 'role' => 'user']);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'delete-me.org',
         'ownership_source' => 'dns_txt',
@@ -484,7 +484,7 @@ it('allows admins only to assign the server shared mail hostname and protects sh
     $admin = User::factory()->create(['username' => 'sharedadmin', 'role' => 'admin']);
     $tenant = User::factory()->create(['username' => 'sharedtenant', 'role' => 'user']);
 
-    Domain::create([
+    Domain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'tenant-owned.org',
         'type' => 'primary',

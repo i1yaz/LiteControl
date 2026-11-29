@@ -118,7 +118,7 @@ test('waf models persist defaults, allocate collision-free modsec_rule_id in 100
     ]);
 
     $user = User::factory()->create(['username' => 'exampleuser']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'type' => 'primary',

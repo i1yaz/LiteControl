@@ -21,7 +21,7 @@ it('returns true when the user owns the domain and false otherwise', function ()
     $owner = User::factory()->create(['username' => 'owner']);
     $otherUser = User::factory()->create(['username' => 'other']);
 
-    Domain::create([
+    Domain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'example.com',
         'type' => 'primary',

@@ -14,7 +14,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 test('updates and applies per-site tuning successfully', function () {
     $user = User::factory()->create(['username' => 'tenant1']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'type' => 'primary',
@@ -61,7 +61,7 @@ test('updates and applies per-site tuning successfully', function () {
 
 test('does not persist tuning when OS apply fails', function () {
     $user = User::factory()->create(['username' => 'tenant2']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'fail.com',
         'type' => 'primary',

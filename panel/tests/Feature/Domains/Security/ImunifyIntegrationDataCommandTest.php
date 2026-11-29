@@ -18,7 +18,7 @@ it('builds valid CloudLinux Imunify integration JSON for all 7 contract sections
         'system_uid' => 1005,
     ]);
 
-    Domain::create([
+    Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'alice.example.com',
         'type' => 'primary',

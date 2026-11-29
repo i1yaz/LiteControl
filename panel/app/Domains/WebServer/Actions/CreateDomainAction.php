@@ -12,6 +12,7 @@ use App\Exceptions\System\LcCliException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class CreateDomainAction
@@ -35,6 +36,21 @@ class CreateDomainAction
     public function handle(User $user, array $data, ?User $actor = null): array
     {
         $actor = $actor ?? Auth::user() ?? $user;
+
+        if (! $actor->isAdmin()) {
+            $user->loadMissing('package');
+            if ($user->package) {
+                $currentDomainCount = Domain::where('user_id', $user->id)
+                    ->where('type', '!=', 'subdomain')
+                    ->count();
+
+                if ($currentDomainCount >= $user->package->max_domains) {
+                    throw ValidationException::withMessages([
+                        'domain' => "Package limit reached: your package allows a maximum of {$user->package->max_domains} domains.",
+                    ]);
+                }
+            }
+        }
 
         $domainName = strtolower(trim($data['domain']));
         $phpVersion = $data['php_version'] ?? '83';
@@ -62,8 +78,7 @@ class CreateDomainAction
         }
 
         // 2. Persist domain record in database
-        $domain = Domain::create([
-            'user_id' => $user->id,
+        $domain = new Domain([
             'parent_domain_id' => $parentDomainId,
             'domain' => $domainName,
             'type' => $type,
@@ -74,6 +89,8 @@ class CreateDomainAction
             'open_basedir_enabled' => false,
             'status' => 'active',
         ]);
+        $domain->user_id = $user->id;
+        $domain->save();
 
         // Re-link any existing standalone/higher-level subdomains that belong under this new domain
         $this->relinkExistingChildren($domain);

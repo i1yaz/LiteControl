@@ -99,7 +99,7 @@ it('blocks enabling a domain or creating an account when a pending purge tombsto
     expect(fn () => app(EnableMailDomainAction::class)->execute($user, $user, new DomainName('purging.io')))
         ->toThrow(ValidationException::class);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'live.io',
         'ownership_source' => 'webserver',
@@ -134,7 +134,7 @@ it('enforces package account/quota ceilings, hashes password with ARGON2ID, and 
         'max_email_accounts' => 2,
     ]);
     $user = makeMailUser(['role' => 'user', 'package_id' => $package->id]);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'tenant.io',
         'ownership_source' => 'webserver',
@@ -183,7 +183,7 @@ it('enforces package account/quota ceilings, hashes password with ARGON2ID, and 
 
 it('evicts sessions on password change, flag tightening, and account deletion, and cleans dependent aliases', function (): void {
     $user = makeMailUser(['role' => 'user']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'kick.io',
         'ownership_source' => 'webserver',
@@ -232,7 +232,7 @@ it('evicts sessions on password change, flag tightening, and account deletion, a
 
 it('enforces alias domain match, mailbox collision guard, catch-all support, and fan-out cap', function (): void {
     $user = makeMailUser(['role' => 'user']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'alias.io',
         'ownership_source' => 'webserver',
@@ -272,7 +272,7 @@ it('enforces alias domain match, mailbox collision guard, catch-all support, and
 it('enforces policies on HTTP routes for email accounts and forwarders', function (): void {
     $owner = makeMailUser(['role' => 'user']);
     $other = makeMailUser(['role' => 'user']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'policy.io',
         'ownership_source' => 'webserver',

@@ -71,7 +71,7 @@ function makeProviderDeploymentFixture(array $configOverrides = [], array $deplo
 {
     $user = User::factory()->create(['username' => 'tenant1']);
 
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'app.example.com',
         'document_root' => '/home/tenant1/app.example.com/public_html',
@@ -80,7 +80,7 @@ function makeProviderDeploymentFixture(array $configOverrides = [], array $deplo
 
     $pem = deployTestRsaPem();
 
-    $provider = GitProvider::create([
+    $provider = GitProvider::forceCreate([
         'uuid' => (string) Str::uuid(),
         'user_id' => $user->id,
         'provider' => 'github_app',
@@ -320,7 +320,7 @@ it('aborts deploy job if domain owner no longer matches git provider owner', fun
     [$user, $domain, $provider, $config, $previous, $current] = makeProviderDeploymentFixture();
 
     $otherUser = User::factory()->create(['username' => 'tenant2']);
-    $domain->update(['user_id' => $otherUser->id]);
+    $domain->forceFill(['user_id' => $otherUser->id])->save();
 
     $driver = Mockery::mock(GitProviderDriverInterface::class);
     $driver->shouldNotReceive('mintInstallationToken');

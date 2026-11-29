@@ -18,7 +18,7 @@ it('scopes forwarders to the authenticated tenant, filters by domain and type, a
     $tenantA = User::factory()->create(['username' => 'aliastenanta', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'aliastenantb', 'role' => 'user']);
 
-    $domainA = MailDomain::create([
+    $domainA = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'alpha.org',
         'ownership_source' => 'webserver',
@@ -27,7 +27,7 @@ it('scopes forwarders to the authenticated tenant, filters by domain and type, a
         'max_accounts' => 25,
     ]);
 
-    $domainB = MailDomain::create([
+    $domainB = MailDomain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'beta.org',
         'ownership_source' => 'webserver',
@@ -85,7 +85,7 @@ it('scopes forwarders to the authenticated tenant, filters by domain and type, a
 
 it('creates address forwarders and domain catch-alls', function (): void {
     $tenant = User::factory()->create(['username' => 'aliascreator', 'role' => 'user']);
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'example.org',
         'ownership_source' => 'webserver',
@@ -127,7 +127,7 @@ it('creates address forwarders and domain catch-alls', function (): void {
 
 it('returns validation errors for mailbox collisions and fan-out cap breaches', function (): void {
     $tenant = User::factory()->create(['username' => 'aliaslimits', 'role' => 'user']);
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'limits.org',
         'ownership_source' => 'webserver',
@@ -182,7 +182,7 @@ it('toggles active status, deletes forwarders, and enforces tenant authorization
     $tenantA = User::factory()->create(['username' => 'aliasownera', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'aliasownerb', 'role' => 'user']);
 
-    $domainA = MailDomain::create([
+    $domainA = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'ownera.org',
         'ownership_source' => 'webserver',

@@ -24,14 +24,15 @@ class CreateBackupAction
         $path = "/home/{$targetUser->username}/backups/{$filename}";
 
         $backup = DB::transaction(function () use ($targetUser, $actor, $filename, $path, $ipAddress) {
-            $backup = Backup::create([
-                'user_id' => $targetUser->id,
+            $backup = new Backup([
                 'filename' => $filename,
                 'path' => $path,
                 'size_bytes' => 0,
                 'type' => 'manual',
                 'status' => 'pending',
             ]);
+            $backup->user_id = $targetUser->id;
+            $backup->save();
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

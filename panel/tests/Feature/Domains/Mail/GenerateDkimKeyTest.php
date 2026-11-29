@@ -35,7 +35,7 @@ it('generates a DKIM key, retires previous active key, dispatches reconcile and 
     Event::fake([MailDnsRecordsChanged::class]);
 
     $user = makeDkimTestUser('dkim1');
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'ownership_source' => 'webserver',
@@ -87,7 +87,7 @@ it('generates a DKIM key, retires previous active key, dispatches reconcile and 
 
 it('cleans up pending row when OS generateDkimKey fails', function () {
     $user = makeDkimTestUser('dkim2');
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'fail-os.com',
         'ownership_source' => 'webserver',
@@ -109,7 +109,7 @@ it('cleans up pending row when OS generateDkimKey fails', function () {
 
 it('runs compensating removeDkimKey when DB commit fails after OS generation', function () {
     $user = makeDkimTestUser('dkim3');
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'fail-db.com',
         'ownership_source' => 'webserver',
@@ -143,7 +143,7 @@ it('runs compensating removeDkimKey when DB commit fails after OS generation', f
 
 it('rejects duplicate selector for the same mail domain', function () {
     $user = makeDkimTestUser('dkim4');
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'dup.com',
         'ownership_source' => 'webserver',
@@ -169,7 +169,7 @@ it('serves /email/dkim and authorizes domain ownership on POST', function () {
     $owner = makeDkimTestUser('dkimowner');
     $other = makeDkimTestUser('dkimother');
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'tenant.com',
         'ownership_source' => 'webserver',

@@ -16,7 +16,7 @@ uses(Tests\TestCase::class, RefreshDatabase::class);
 
 it('assembles the 5-slot lc-cli payload json with install_script, site_id, hook metadata, and deterministic ordering', function () {
     $user = User::factory()->create(['username' => 'client1']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'document_root' => '/home/client1/example.com/public_html',
@@ -152,7 +152,7 @@ it('assembles the 5-slot lc-cli payload json with install_script, site_id, hook 
 
 it('normalizes whitespace-only install_script to null in payload', function () {
     $user = User::factory()->create(['username' => 'client3']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'skip.example.com',
         'document_root' => '/home/client3/skip.example.com/public_html',
@@ -189,7 +189,7 @@ it('normalizes whitespace-only install_script to null in payload', function () {
 
 it('resolves github tarball_url when fetch_driver is provider_tarball', function () {
     $user = User::factory()->create(['username' => 'client2']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'tarball.example.com',
         'document_root' => '/home/client2/tarball.example.com/public_html',

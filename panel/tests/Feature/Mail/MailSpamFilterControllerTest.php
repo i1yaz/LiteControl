@@ -16,7 +16,7 @@ uses(TestCase::class, RefreshDatabase::class);
 it('renders Mail/Spam/Index with filter_active = false gating when mail_filter is inactive', function (): void {
     $tenant = User::factory()->create(['username' => 'spaminactive', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'inactive-filter.org',
         'ownership_source' => 'webserver',
@@ -52,7 +52,7 @@ it('scopes Mail/Spam/Index domains to the authenticated tenant and selects domai
     $tenantA = User::factory()->create(['username' => 'spamtenanta', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'spamtenantb', 'role' => 'user']);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'first-a.org',
         'ownership_source' => 'webserver',
@@ -64,7 +64,7 @@ it('scopes Mail/Spam/Index domains to the authenticated tenant and selects domai
         'max_accounts' => 25,
     ]);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'second-a.org',
         'ownership_source' => 'webserver',
@@ -76,7 +76,7 @@ it('scopes Mail/Spam/Index domains to the authenticated tenant and selects domai
         'max_accounts' => 25,
     ]);
 
-    MailDomain::create([
+    MailDomain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'secret-b.org',
         'ownership_source' => 'webserver',
@@ -116,7 +116,7 @@ it('updates spam policy, validates score ordering, and enforces tenant authoriza
     $tenantA = User::factory()->create(['username' => 'spamowner', 'role' => 'user']);
     $tenantB = User::factory()->create(['username' => 'spamother', 'role' => 'user']);
 
-    $domainA = MailDomain::create([
+    $domainA = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'policy-a.org',
         'ownership_source' => 'webserver',

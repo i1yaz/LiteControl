@@ -1,11 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\WebServer\Policies;
 
 use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Policies\OwnedResourcePolicy;
 use App\Domains\WebServer\Models\Domain;
 
-class DomainPolicy
+class DomainPolicy extends OwnedResourcePolicy
 {
     public function viewAny(User $user): bool
     {
@@ -14,7 +17,7 @@ class DomainPolicy
 
     public function view(User $user, Domain $domain): bool
     {
-        return $this->canAccess($user, $domain);
+        return $this->owns($user, $domain);
     }
 
     public function create(User $user): bool
@@ -24,25 +27,11 @@ class DomainPolicy
 
     public function update(User $user, Domain $domain): bool
     {
-        return $this->canAccess($user, $domain);
+        return $this->owns($user, $domain);
     }
 
     public function delete(User $user, Domain $domain): bool
     {
-        return $this->canAccess($user, $domain);
-    }
-
-    private function canAccess(User $user, Domain $domain): bool
-    {
-        if ($user->isAdmin()) {
-            return true;
-        }
-
-        if ($user->isReseller()) {
-            return $domain->user_id === $user->id
-                || ($domain->user?->reseller_id ?? null) === $user->id;
-        }
-
-        return $domain->user_id === $user->id;
+        return $this->owns($user, $domain);
     }
 }

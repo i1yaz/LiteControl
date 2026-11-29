@@ -24,12 +24,13 @@ class CreateDatabaseAction
         $this->databaseDriver->createDatabase($dbName);
 
         return DB::transaction(function () use ($dbName, $targetUser, $actor, $domainId, $ipAddress) {
-            $database = Database::create([
-                'user_id' => $targetUser->id,
+            $database = new Database([
                 'domain_id' => $domainId,
                 'db_name' => $dbName->value,
                 'size_bytes' => 0,
             ]);
+            $database->user_id = $targetUser->id;
+            $database->save();
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

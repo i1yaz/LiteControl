@@ -3,19 +3,20 @@
 namespace App\Domains\WebServer\Models;
 
 use App\Domains\Database\Models\Database;
-use App\Domains\Identity\Models\User;
+use App\Domains\Deployment\Models\DomainDeployment;
+use App\Domains\Shared\Concerns\BelongsToTenant;
+use App\Domains\Shared\Contracts\TenantOwned;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-class Domain extends Model
+class Domain extends Model implements TenantOwned
 {
-    use HasFactory;
+    use BelongsToTenant, HasFactory;
 
     protected $fillable = [
-        'user_id',
         'domain',
         'type',
         'parent_domain_id',
@@ -35,11 +36,6 @@ class Domain extends Model
             'open_basedir_enabled' => 'boolean',
             'ssl_expires_at' => 'datetime',
         ];
-    }
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
     }
 
     public function parentDomain(): BelongsTo
@@ -70,5 +66,10 @@ class Domain extends Model
     public function tuning(): HasOne
     {
         return $this->hasOne(SiteTuning::class);
+    }
+
+    public function deployments(): HasMany
+    {
+        return $this->hasMany(DomainDeployment::class);
     }
 }

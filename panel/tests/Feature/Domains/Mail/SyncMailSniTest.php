@@ -32,7 +32,7 @@ it('updates tls_sni_synced_at and dispatches debounced sni reconcile when ssl is
     Queue::fake([ReconcileMailServerJob::class]);
 
     $user = User::factory()->create(['username' => 'sniuser']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.test',
         'ownership_source' => 'webserver',
@@ -60,7 +60,7 @@ it('matches base mail domain when ssl certificate is issued for mail subdomain',
     Queue::fake([ReconcileMailServerJob::class]);
 
     $user = User::factory()->create(['username' => 'snisubuser']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'tenant.test',
         'ownership_source' => 'webserver',
@@ -88,7 +88,7 @@ it('skips sni reconcile when mail_core is inactive', function () {
     Queue::fake([ReconcileMailServerJob::class]);
 
     $user = User::factory()->create(['username' => 'sniinactive']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'inactive-core.test',
         'ownership_source' => 'webserver',
@@ -115,7 +115,7 @@ it('skips sni reconcile when domain has no active mail domain record', function 
     Queue::fake([ReconcileMailServerJob::class]);
 
     $user = User::factory()->create(['username' => 'sninomail']);
-    $inactiveDomain = MailDomain::create([
+    $inactiveDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'disabled.test',
         'ownership_source' => 'webserver',
@@ -149,7 +149,7 @@ it('dispatches SslCertificateIssued when IssueSslJob succeeds', function () {
     Event::fake([SslCertificateIssued::class]);
 
     $user = User::factory()->create(['username' => 'ssljobuser']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'issued.test',
         'document_root' => '/home/ssljobuser/public_html',
@@ -178,7 +178,7 @@ it('dispatches SslCertificateIssued when InstallCustomSslAction succeeds', funct
     Event::fake([SslCertificateIssued::class]);
 
     $user = User::factory()->create(['username' => 'customssluser']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'custom.test',
         'document_root' => '/home/customssluser/public_html',

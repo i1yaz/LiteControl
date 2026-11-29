@@ -26,7 +26,7 @@ function loadDropLegacyColumnsMigration(): object
 function createDeploymentConfigFor(string $domainName, string $username): DomainDeploymentConfig
 {
     $user = User::factory()->create(['username' => $username]);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => $domainName,
         'document_root' => "/home/{$username}/{$domainName}/public_html",

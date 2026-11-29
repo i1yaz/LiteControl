@@ -126,7 +126,7 @@ class DomainAndPhpTest extends TestCase
         $client = User::where('username', 'client1')->first();
         $admin = User::where('role', 'admin')->first();
 
-        $otherDomain = Domain::create([
+        $otherDomain = Domain::forceCreate([
             'user_id' => $admin->id,
             'domain' => 'admindomain.com',
             'type' => 'primary',

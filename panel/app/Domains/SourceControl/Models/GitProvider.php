@@ -4,23 +4,24 @@ declare(strict_types=1);
 
 namespace App\Domains\SourceControl\Models;
 
-use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Concerns\BelongsToTenant;
+use App\Domains\Shared\Contracts\TenantOwned;
 use App\Domains\SourceControl\Enums\GitProviderStatus;
 use App\Domains\SourceControl\ValueObjects\ProviderCredentials;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
 
-class GitProvider extends Model
+class GitProvider extends Model implements TenantOwned
 {
+    use BelongsToTenant;
+
     protected $fillable = [
         'uuid',
-        'user_id',
         'provider',
         'label',
         'base_url',
@@ -72,11 +73,6 @@ class GitProvider extends Model
             'suspended_at' => 'immutable_datetime',
             'last_verified_at' => 'immutable_datetime',
         ];
-    }
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
     }
 
     /**

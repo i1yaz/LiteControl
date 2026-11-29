@@ -55,7 +55,7 @@ class SourceControlController extends Controller
             : rtrim((string) config('app.url', ''), '/');
 
         $providers = GitProvider::query()
-            ->when(! $user->isAdmin(), static fn ($query) => $query->forUser($user->id))
+            ->visibleTo($user)
             ->latest('id')
             ->get();
 

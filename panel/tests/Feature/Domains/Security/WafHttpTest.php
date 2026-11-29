@@ -19,7 +19,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 function makeWafDomain(User $owner, string $fqdn): Domain
 {
-    return Domain::create([
+    return Domain::forceCreate([
         'user_id' => $owner->id,
         'domain' => $fqdn,
         'document_root' => "/home/{$owner->username}/public_html/{$fqdn}",

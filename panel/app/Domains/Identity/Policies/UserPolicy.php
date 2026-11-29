@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\Identity\Policies;
 
 use App\Domains\Identity\Models\User;
@@ -8,38 +10,22 @@ class UserPolicy
 {
     public function viewAny(User $actor): bool
     {
-        return $actor->isAdmin() || $actor->isReseller();
+        return $actor->isAdmin();
     }
 
     public function view(User $actor, User $target): bool
     {
-        if ($actor->isAdmin()) {
-            return true;
-        }
-
-        if ($actor->isReseller()) {
-            return $actor->id === $target->id || ($target->reseller_id ?? null) === $actor->id;
-        }
-
-        return $actor->id === $target->id;
+        return $actor->isAdmin() || $actor->id === $target->id;
     }
 
     public function create(User $actor): bool
     {
-        return $actor->isAdmin() || $actor->isReseller();
+        return $actor->isAdmin();
     }
 
     public function update(User $actor, User $target): bool
     {
-        if ($actor->isAdmin()) {
-            return true;
-        }
-
-        if ($actor->isReseller()) {
-            return ! $target->isAdmin() && ($actor->id === $target->id || ($target->reseller_id ?? null) === $actor->id);
-        }
-
-        return $actor->id === $target->id;
+        return $actor->isAdmin() || $actor->id === $target->id;
     }
 
     public function delete(User $actor, User $target): bool
@@ -48,14 +34,6 @@ class UserPolicy
             return false;
         }
 
-        if ($actor->isAdmin()) {
-            return true;
-        }
-
-        if ($actor->isReseller()) {
-            return ! $target->isAdmin() && ($target->reseller_id ?? null) === $actor->id;
-        }
-
-        return false;
+        return $actor->isAdmin();
     }
 }

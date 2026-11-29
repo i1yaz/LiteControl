@@ -68,7 +68,7 @@ function webhookTestRsaPem(): string
 
 function makeWebhookGitProvider(User $user, array $overrides = []): GitProvider
 {
-    return GitProvider::create(array_merge([
+    return GitProvider::forceCreate(array_merge([
         'user_id' => $user->id,
         'provider' => 'github_app',
         'label' => 'GitHub Webhook Test App',
@@ -99,7 +99,7 @@ function makeProviderBoundDomain(
     bool $autoDeploy = true,
     string $remoteRepoFullName = 'acme-org/web-app',
 ): array {
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $owner->id,
         'domain' => $domainName,
         'document_root' => "/home/{$owner->username}/{$domainName}/public_html",

@@ -107,7 +107,7 @@ class DomainHierarchyAndOpenBasedirTest extends TestCase
     public function test_open_basedir_can_be_toggled_on_and_off(): void
     {
         $user = User::factory()->create(['username' => 'testuser']);
-        $domain = Domain::create([
+        $domain = Domain::forceCreate([
             'user_id' => $user->id,
             'domain' => 'example.com',
             'type' => 'primary',

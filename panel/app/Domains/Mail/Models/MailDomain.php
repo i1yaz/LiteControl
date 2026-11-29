@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace App\Domains\Mail\Models;
 
-use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Concerns\BelongsToTenant;
+use App\Domains\Shared\Contracts\TenantOwned;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class MailDomain extends Model
+class MailDomain extends Model implements TenantOwned
 {
+    use BelongsToTenant;
+
     protected $fillable = [
-        'user_id',
         'domain',
         'mail_hostname',
         'uses_shared_mail_host',
@@ -53,11 +54,6 @@ class MailDomain extends Model
         $custom = is_string($this->mail_hostname) ? strtolower(trim($this->mail_hostname)) : '';
 
         return $custom !== '' ? $custom : "mail.{$this->domain}";
-    }
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
     }
 
     public function accounts(): HasMany

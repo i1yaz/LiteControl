@@ -38,8 +38,7 @@ class AddDomainAliasAction
             throw new RuntimeException($e->getMessage(), previous: $e);
         }
 
-        $aliasDomain = Domain::create([
-            'user_id' => $user->id,
+        $aliasDomain = new Domain([
             'domain' => $aliasFqdn,
             'type' => 'alias',
             'parent_domain_id' => $parentDomain->id,
@@ -49,6 +48,8 @@ class AddDomainAliasAction
             'ssl_enabled' => false,
             'status' => 'active',
         ]);
+        $aliasDomain->user_id = $user->id;
+        $aliasDomain->save();
 
         $this->auditLogger?->log([
             'user_id' => $actor->id,

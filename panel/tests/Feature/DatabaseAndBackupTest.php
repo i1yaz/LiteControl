@@ -70,7 +70,7 @@ class DatabaseAndBackupTest extends TestCase
     public function test_user_cannot_delete_protected_database(): void
     {
         $client = User::where('username', 'client1')->first();
-        $protectedDb = DbModel::create([
+        $protectedDb = DbModel::forceCreate([
             'user_id' => $client->id,
             'db_name' => 'mysql',
             'size_bytes' => 100,

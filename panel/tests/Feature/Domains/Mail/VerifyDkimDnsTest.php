@@ -15,7 +15,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 function createMailDomainWithDkimKey(User $owner, string $publicKeyTxt = 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A'): MailDkimKey
 {
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'algiosofts.top',
         'ownership_source' => 'webserver',

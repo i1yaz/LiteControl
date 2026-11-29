@@ -105,9 +105,8 @@ class CompleteGitHubAppManifestAction
                 $configuredWebhookUrl,
                 $ipAddress,
             ): GitProvider {
-                $provider = GitProvider::create([
+                $provider = new GitProvider([
                     'uuid' => $providerUuid,
-                    'user_id' => $ownerUserId,
                     'provider' => 'github_app',
                     'label' => $label,
                     'base_url' => 'https://api.github.com',
@@ -120,6 +119,8 @@ class CompleteGitHubAppManifestAction
                     'configured_webhook_url' => $configuredWebhookUrl,
                     'status' => GitProviderStatus::PendingInstallation,
                 ]);
+                $provider->user_id = $ownerUserId;
+                $provider->save();
 
                 $this->auditLogger->log([
                     'user_id' => $user->id,

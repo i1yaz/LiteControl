@@ -6,8 +6,9 @@ namespace App\Domains\Mail\Policies;
 
 use App\Domains\Identity\Models\User;
 use App\Domains\Mail\Models\MailDomain;
+use App\Domains\Shared\Policies\OwnedResourcePolicy;
 
-class MailDomainPolicy
+class MailDomainPolicy extends OwnedResourcePolicy
 {
     public function viewAny(User $user): bool
     {
@@ -16,7 +17,7 @@ class MailDomainPolicy
 
     public function view(User $user, MailDomain $mailDomain): bool
     {
-        return $this->canAccess($user, $mailDomain);
+        return $this->owns($user, $mailDomain);
     }
 
     public function create(User $user): bool
@@ -26,20 +27,11 @@ class MailDomainPolicy
 
     public function update(User $user, MailDomain $mailDomain): bool
     {
-        return $this->canAccess($user, $mailDomain);
+        return $this->owns($user, $mailDomain);
     }
 
     public function delete(User $user, MailDomain $mailDomain): bool
     {
-        return $this->canAccess($user, $mailDomain);
-    }
-
-    private function canAccess(User $user, MailDomain $mailDomain): bool
-    {
-        if ($user->isAdmin()) {
-            return true;
-        }
-
-        return $mailDomain->user_id === $user->id;
+        return $this->owns($user, $mailDomain);
     }
 }

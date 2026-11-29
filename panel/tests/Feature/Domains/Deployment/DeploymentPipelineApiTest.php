@@ -23,7 +23,7 @@ function makePipelineSiteFixture(string $username, string $domainName, string $r
         'role' => $role,
     ]);
 
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => $domainName,
         'document_root' => "/home/{$username}/{$domainName}/public_html",

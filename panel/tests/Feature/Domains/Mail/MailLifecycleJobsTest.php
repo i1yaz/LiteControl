@@ -135,7 +135,7 @@ it('retains mail domain tombstone and marks failed when domain purge fails', fun
 
 it('syncs mailbox quota usage when mail_core is active', function () {
     $user = User::factory()->create(['username' => 'quotauser']);
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'quota.test',
         'ownership_source' => 'webserver',
@@ -184,7 +184,7 @@ it('tears down user mail domains, accounts, aliases, and queues purges when user
     $admin = User::factory()->create(['role' => 'admin', 'username' => 'mailadmin']);
     $tenant = User::factory()->create(['role' => 'user', 'username' => 'mailtenant']);
 
-    $mailDomain = MailDomain::create([
+    $mailDomain = MailDomain::forceCreate([
         'user_id' => $tenant->id,
         'domain' => 'tenant.test',
         'ownership_source' => 'webserver',
@@ -230,7 +230,7 @@ it('tears down user mail domains, accounts, aliases, and queues purges when user
 
 it('includes mail data in backup when mail_core is active', function () {
     $user = User::factory()->create(['username' => 'mailbackup']);
-    $backup = Backup::create([
+    $backup = Backup::forceCreate([
         'user_id' => $user->id,
         'filename' => 'pending.tar.gz',
         'path' => '/home/mailbackup/backups/pending.tar.gz',

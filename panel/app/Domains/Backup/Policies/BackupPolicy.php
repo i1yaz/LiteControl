@@ -1,11 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\Backup\Policies;
 
 use App\Domains\Backup\Models\Backup;
 use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Policies\OwnedResourcePolicy;
 
-class BackupPolicy
+class BackupPolicy extends OwnedResourcePolicy
 {
     public function viewAny(User $user): bool
     {
@@ -14,7 +17,7 @@ class BackupPolicy
 
     public function view(User $user, Backup $backup): bool
     {
-        return $this->canAccess($user, $backup);
+        return $this->owns($user, $backup);
     }
 
     public function create(User $user): bool
@@ -24,25 +27,11 @@ class BackupPolicy
 
     public function restore(User $user, Backup $backup): bool
     {
-        return $this->canAccess($user, $backup);
+        return $this->owns($user, $backup);
     }
 
     public function delete(User $user, Backup $backup): bool
     {
-        return $this->canAccess($user, $backup);
-    }
-
-    private function canAccess(User $user, Backup $backup): bool
-    {
-        if ($user->isAdmin()) {
-            return true;
-        }
-
-        if ($user->isReseller()) {
-            return $backup->user_id === $user->id
-                || ($backup->user?->reseller_id ?? null) === $user->id;
-        }
-
-        return $backup->user_id === $user->id;
+        return $this->owns($user, $backup);
     }
 }

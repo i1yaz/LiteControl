@@ -15,7 +15,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 it('rolls back to target release via lc-cli and updates deployment history', function () {
     $user = User::factory()->create(['username' => 'client1']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'document_root' => '/home/client1/example.com/public_html',

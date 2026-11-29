@@ -39,7 +39,7 @@ class SwitchDomainSourceModeAction
         bool $autoDeploy = true,
         ?string $ipAddress = null,
     ): array {
-        if ($domainUserId !== $actor->id) {
+        if (! $actor->isAdmin() && $domainUserId !== $actor->id) {
             throw new AuthorizationException('You are not authorized to change source mode for this domain.');
         }
 
@@ -73,8 +73,8 @@ class SwitchDomainSourceModeAction
         }
 
         if ($provider !== null) {
-            if ($provider->user_id !== $actor->id) {
-                throw new AuthorizationException('You may only switch to a Source Control provider owned by your account.');
+            if ($provider->user_id !== $domainUserId) {
+                throw new AuthorizationException('You may only switch to a Source Control provider owned by the domain owner.');
             }
 
             if ($provider->status !== GitProviderStatus::Active) {

@@ -41,7 +41,7 @@ it('scopes mailboxes to the authenticated tenant, filters by domain, and never e
         'role' => 'user',
     ]);
 
-    $domainA1 = MailDomain::create([
+    $domainA1 = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'alpha.org',
         'ownership_source' => 'webserver',
@@ -50,7 +50,7 @@ it('scopes mailboxes to the authenticated tenant, filters by domain, and never e
         'max_accounts' => 25,
     ]);
 
-    $domainA2 = MailDomain::create([
+    $domainA2 = MailDomain::forceCreate([
         'user_id' => $tenantA->id,
         'domain' => 'gamma.org',
         'ownership_source' => 'webserver',
@@ -59,7 +59,7 @@ it('scopes mailboxes to the authenticated tenant, filters by domain, and never e
         'max_accounts' => 10,
     ]);
 
-    $domainB = MailDomain::create([
+    $domainB = MailDomain::forceCreate([
         'user_id' => $tenantB->id,
         'domain' => 'beta.org',
         'ownership_source' => 'webserver',
@@ -142,7 +142,7 @@ it('creates, updates, and deletes a mailbox and enforces tenant policy boundarie
     $owner = User::factory()->create(['username' => 'mbowner', 'role' => 'user']);
     $other = User::factory()->create(['username' => 'mbother', 'role' => 'user']);
 
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'owner.org',
         'ownership_source' => 'webserver',

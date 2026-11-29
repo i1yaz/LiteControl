@@ -18,7 +18,7 @@ beforeEach(function () {
 
 function createFtpTestDomain(User $owner, string $domainName): Domain
 {
-    return Domain::create([
+    return Domain::forceCreate([
         'user_id' => $owner->id,
         'domain' => $domainName,
         'document_root' => "/home/{$owner->username}/{$domainName}/public_html",

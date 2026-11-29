@@ -116,7 +116,7 @@ function createGitHubTestUser(?string $username = null): User
 
 function createGitHubTestProvider(User $user, array $overrides = []): GitProvider
 {
-    return GitProvider::create(array_merge([
+    return GitProvider::forceCreate(array_merge([
         'user_id' => $user->id,
         'provider' => 'github_app',
         'label' => 'My GitHub App',

@@ -22,7 +22,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 function makePhase6Domain(User $user, string $domainName = 'app.example.com'): Domain
 {
-    return Domain::create([
+    return Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => $domainName,
         'document_root' => "/home/{$user->username}/{$domainName}/public_html",
@@ -32,7 +32,7 @@ function makePhase6Domain(User $user, string $domainName = 'app.example.com'): D
 
 function makePhase6Provider(User $user, array $overrides = []): GitProvider
 {
-    return GitProvider::create(array_merge([
+    return GitProvider::forceCreate(array_merge([
         'user_id' => $user->id,
         'provider' => 'github_app',
         'label' => 'Agency GitHub',

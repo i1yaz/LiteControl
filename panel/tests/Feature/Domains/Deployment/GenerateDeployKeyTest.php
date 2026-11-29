@@ -13,7 +13,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 it('generates an ed25519 deploy key pair for a domain', function () {
     $user = User::factory()->create(['username' => 'client1']);
-    $domain = Domain::create([
+    $domain = Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'document_root' => '/home/client1/example.com/public_html',

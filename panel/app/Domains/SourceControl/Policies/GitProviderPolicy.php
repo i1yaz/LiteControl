@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Domains\SourceControl\Policies;
 
 use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Policies\OwnedResourcePolicy;
 use App\Domains\SourceControl\Models\GitProvider;
 
-class GitProviderPolicy
+class GitProviderPolicy extends OwnedResourcePolicy
 {
     public function create(User $user): bool
     {
@@ -18,21 +19,21 @@ class GitProviderPolicy
 
     public function view(User $user, GitProvider $provider): bool
     {
-        return $user->isAdmin() || $provider->user_id === $user->id;
+        return $this->owns($user, $provider);
     }
 
     public function update(User $user, GitProvider $provider): bool
     {
-        return $user->isAdmin() || $provider->user_id === $user->id;
+        return $this->owns($user, $provider);
     }
 
     public function delete(User $user, GitProvider $provider): bool
     {
-        return $user->isAdmin() || $provider->user_id === $user->id;
+        return $this->owns($user, $provider);
     }
 
     public function bind(User $user, GitProvider $provider): bool
     {
-        return $user->isAdmin() || $provider->user_id === $user->id;
+        return $this->owns($user, $provider);
     }
 }

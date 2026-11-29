@@ -2,26 +2,20 @@
 
 namespace App\Domains\Backup\Models;
 
-use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Concerns\BelongsToTenant;
+use App\Domains\Shared\Contracts\TenantOwned;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class Backup extends Model
+class Backup extends Model implements TenantOwned
 {
-    use HasFactory;
+    use BelongsToTenant, HasFactory;
 
     protected $fillable = [
-        'user_id',
         'filename',
         'path',
         'size_bytes',
         'type',
         'status',
     ];
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
 }

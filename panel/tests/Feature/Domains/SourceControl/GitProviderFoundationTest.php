@@ -23,7 +23,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 function makeTestDomain(User $user, string $domainName = 'example.com'): Domain
 {
-    return Domain::create([
+    return Domain::forceCreate([
         'user_id' => $user->id,
         'domain' => $domainName,
         'document_root' => "/home/{$user->username}/{$domainName}/public_html",
@@ -33,7 +33,7 @@ function makeTestDomain(User $user, string $domainName = 'example.com'): Domain
 
 function makeTestGitProvider(User $user, array $overrides = []): GitProvider
 {
-    return GitProvider::create(array_merge([
+    return GitProvider::forceCreate(array_merge([
         'user_id' => $user->id,
         'provider' => 'github_app',
         'label' => 'Primary GitHub App',

@@ -140,8 +140,7 @@ final class EnableMailDomainAction
         }
 
         $mailDomain = DB::transaction(function () use ($actor, $owner, $domain, $resolvedMailHost, $resolvedUsesSharedHost, $ownershipSource, $defaultQuotaMb, $maxAccounts, $outboundHourlyLimit): MailDomain {
-            $record = MailDomain::create([
-                'user_id' => $owner->id,
+            $record = new MailDomain([
                 'domain' => $domain->value,
                 'mail_hostname' => $resolvedMailHost,
                 'uses_shared_mail_host' => $resolvedUsesSharedHost,
@@ -151,6 +150,8 @@ final class EnableMailDomainAction
                 'max_accounts' => $maxAccounts,
                 'outbound_hourly_limit' => $outboundHourlyLimit,
             ]);
+            $record->user_id = $owner->id;
+            $record->save();
 
             $this->auditLogger->log([
                 'user_id' => $actor->id,

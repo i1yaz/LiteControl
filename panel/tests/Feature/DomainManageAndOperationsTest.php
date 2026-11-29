@@ -54,7 +54,7 @@ class DomainManageAndOperationsTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->domain = Domain::create([
+        $this->domain = Domain::forceCreate([
             'user_id' => $this->client->id,
             'domain' => 'mycoolsite.com',
             'type' => 'primary',

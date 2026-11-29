@@ -7,6 +7,7 @@ use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
 use App\Domains\ServerOps\Contracts\LogReaderInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Actions\AddDomainAliasAction;
 use App\Domains\WebServer\Actions\CreateDomainAction;
 use App\Domains\WebServer\Actions\CreateFtpAccountAction;
@@ -24,10 +25,11 @@ use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use App\Domains\WebServer\Models\FtpAccount;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\WebServer\StoreDomainRequest;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\File;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -53,12 +55,13 @@ class DomainController extends Controller
      */
     public function index(Request $request): Response
     {
-        $user = Auth::user();
-        $query = Domain::with(['user:id,username,name', 'parentDomain:id,domain']);
+        $user = $request->user();
+        $canViewUsers = $user->can('viewAny', User::class);
 
-        if (! $user->isAdmin()) {
-            $query->where('user_id', $user->id);
-        } elseif ($request->filled('user_id')) {
+        $query = Domain::with(['user:id,username,name', 'parentDomain:id,domain'])
+            ->visibleTo($user);
+
+        if ($canViewUsers && $request->filled('user_id')) {
             $query->where('user_id', $request->input('user_id'));
         }
 
@@ -74,55 +77,22 @@ class DomainController extends Controller
         return Inertia::render('WebServer/Index', [
             'domains' => $domains,
             'phpVersions' => $phpVersions,
-            'users' => $user->isAdmin() ? User::where('role', 'user')->get(['id', 'username', 'name']) : [],
+            'users' => $canViewUsers ? User::where('role', 'user')->get(['id', 'username', 'name']) : [],
         ]);
     }
 
     /**
      * Store a newly created domain or addon domain.
      */
-    public function store(Request $request)
+    public function store(StoreDomainRequest $request)
     {
-        $user = Auth::user();
-
-        $rules = [
-            'domain' => [
-                'required',
-                'string',
-                'regex:/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/',
-                'unique:domains,domain',
-            ],
-            'php_version' => ['nullable', 'string', 'regex:/^\d{2}$/'],
-            'type' => ['nullable', 'string', Rule::in(['primary', 'addon', 'subdomain'])],
-            'public_path' => ['nullable', 'string', 'max:255'],
-            'ssl_enabled' => ['nullable', 'boolean'],
-        ];
-
-        if ($user->isAdmin()) {
-            $rules['user_id'] = ['required', 'exists:users,id'];
-        }
-
-        $validated = $request->validate($rules);
-
-        $targetUser = $user->isAdmin() && ! empty($validated['user_id'])
-            ? User::with('package')->findOrFail($validated['user_id'])
-            : $user->load('package');
-
-        // Check package quota for non-admins
-        if (! $user->isAdmin() && $targetUser->package) {
-            $currentDomainCount = Domain::where('user_id', $targetUser->id)
-                ->where('type', '!=', 'subdomain')
-                ->count();
-
-            if ($currentDomainCount >= $targetUser->package->max_domains) {
-                return back()->withErrors([
-                    'domain' => "Package limit reached: your package allows a maximum of {$targetUser->package->max_domains} domains.",
-                ]);
-            }
-        }
+        $validated = $request->validated();
+        $context = $request->tenantContext('user_id');
 
         try {
-            $res = $this->createDomain->handle($targetUser, $validated, $user);
+            $res = $this->createDomain->handle($context->owner, $validated, $context->actor);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return back()->withErrors([
                 'domain' => 'VirtualHost creation failed: '.$e->getMessage(),
@@ -147,11 +117,7 @@ class DomainController extends Controller
      */
     public function update(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403);
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'php_version' => ['nullable', 'string', 'regex:/^\d{2}$/'],
@@ -160,7 +126,7 @@ class DomainController extends Controller
         ]);
 
         try {
-            $res = $this->updateDomain->handle($domain, $validated, $user);
+            $res = $this->updateDomain->handle($domain, $validated, $context->actor);
         } catch (\Throwable $e) {
             return back()->with('error', 'Failed to update domain: '.$e->getMessage());
         }
@@ -178,14 +144,10 @@ class DomainController extends Controller
      */
     public function destroy(Request $request, Domain $domain, DeleteDomainAction $deleteDomainAction)
     {
-        $user = Auth::user();
-
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $domainName = $domain->domain;
-        $deleteDomainAction->handle($domain, $user, true, $request->ip());
+        $deleteDomainAction->handle($domain, $context->actor, true, $request->ip());
 
         return redirect()->route('domains.index')->with('success', "Domain '{$domainName}' removed.");
     }
@@ -195,22 +157,18 @@ class DomainController extends Controller
      */
     public function switchPhp(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'php_version' => ['required', 'string', 'regex:/^\d{2}$/'],
         ]);
 
         try {
-            $this->switchDomainPhpVersion->handle($domain, $validated['php_version'], $user);
+            $this->switchDomainPhpVersion->handle($domain, $validated['php_version'], $context->actor);
 
             return back()->with('success', "Domain '{$domain->domain}' switched to PHP {$validated['php_version']}.");
         } catch (\Throwable $e) {
-            if ($user->isAdmin() && preg_match('/PHP version lsphp(\d+) is not installed/i', $e->getMessage(), $matches)) {
+            if ($context->actor->can('viewAny', User::class) && preg_match('/PHP version lsphp(\d+) is not installed/i', $e->getMessage(), $matches)) {
                 return back()->with('missing_php_version', $matches[1]);
             }
 
@@ -223,13 +181,10 @@ class DomainController extends Controller
      */
     public function suspend(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         try {
-            $this->suspendDomain->handle($domain, $user);
+            $this->suspendDomain->handle($domain, $context->actor);
 
             return back()->with('success', "Domain '{$domain->domain}' has been suspended.");
         } catch (\Throwable $e) {
@@ -242,13 +197,10 @@ class DomainController extends Controller
      */
     public function unsuspend(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         try {
-            $this->unsuspendDomain->handle($domain, $user);
+            $this->unsuspendDomain->handle($domain, $context->actor);
 
             return back()->with('success', "Domain '{$domain->domain}' has been activated.");
         } catch (\Throwable $e) {
@@ -261,11 +213,6 @@ class DomainController extends Controller
      */
     public function manage(Request $request, Domain $domain): Response
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
         $domain->load(['user.package', 'parentDomain', 'subdomains', 'aliases', 'ftpAccounts']);
 
         // Fetch associated databases count (where database belongs to this domain or subdomains)
@@ -306,10 +253,7 @@ class DomainController extends Controller
      */
     public function storeAlias(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'alias' => [
@@ -321,7 +265,7 @@ class DomainController extends Controller
         ]);
 
         try {
-            $this->addDomainAlias->handle($domain, $validated['alias'], $user);
+            $this->addDomainAlias->handle($domain, $validated['alias'], $context->actor);
 
             return back()->with('success', "Domain alias '{$validated['alias']}' added successfully.");
         } catch (\Throwable $e) {
@@ -334,20 +278,13 @@ class DomainController extends Controller
      */
     public function destroyAlias(Request $request, Domain $domain, Domain $alias)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
-        if ($alias->parent_domain_id !== $domain->id || $alias->type !== 'alias') {
-            abort(404, 'Alias not associated with this domain.');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $aliasName = $alias->domain;
         $alias->delete();
 
         AuditLog::create([
-            'user_id' => $user->id,
+            'user_id' => $context->actor->id,
             'action' => 'domain.alias_delete',
             'command' => "domain delete alias {$aliasName}",
             'status' => 'success',
@@ -363,11 +300,6 @@ class DomainController extends Controller
      */
     public function logs(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
         $type = $request->input('type', 'access') === 'error' ? 'error' : 'access';
         $page = (int) $request->input('page', 1);
         $perPage = (int) $request->input('per_page', 50);
@@ -407,11 +339,6 @@ class DomainController extends Controller
      */
     public function vhostConf(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
         try {
             $conf = $this->vhostService->getConf($domain->domain);
             if (empty($conf)) {
@@ -433,17 +360,14 @@ class DomainController extends Controller
      */
     public function saveVhostConf(Request $request, Domain $domain, UpdateVhostConfAction $updateVhostConfAction)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'conf' => ['required', 'string'],
         ]);
 
         try {
-            $updateVhostConfAction->handle($domain, $validated['conf'], $user, $request->ip());
+            $updateVhostConfAction->handle($domain, $validated['conf'], $context->actor, $request->ip());
         } catch (\Throwable $e) {
             return response()->json([
                 'status' => 'error',
@@ -462,11 +386,6 @@ class DomainController extends Controller
      */
     public function getHtaccess(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
         $htaccessPath = "{$domain->document_root}/.htaccess";
         $content = file_exists($htaccessPath) ? @file_get_contents($htaccessPath) : '';
 
@@ -482,10 +401,7 @@ class DomainController extends Controller
      */
     public function saveHtaccess(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'content' => ['nullable', 'string'],
@@ -504,7 +420,7 @@ class DomainController extends Controller
         }
 
         AuditLog::create([
-            'user_id' => $user->id,
+            'user_id' => $context->actor->id,
             'action' => 'domain.htaccess_update',
             'command' => "update .htaccess for {$domain->domain}",
             'status' => 'success',
@@ -520,10 +436,7 @@ class DomainController extends Controller
      */
     public function storeFtp(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
             'username' => ['required', 'string', 'regex:/^[a-zA-Z0-9_]{1,32}$/'],
@@ -533,7 +446,7 @@ class DomainController extends Controller
         ]);
 
         try {
-            $this->createFtpAccount->handle($domain, $validated, $user);
+            $this->createFtpAccount->handle($domain, $validated, $context->actor);
 
             return back()->with('success', "FTP account created successfully for {$domain->domain}.");
         } catch (\Throwable $e) {
@@ -546,16 +459,9 @@ class DomainController extends Controller
      */
     public function destroyFtp(Request $request, Domain $domain, FtpAccount $ftpAccount)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
-        if ($ftpAccount->domain_id !== $domain->id) {
-            abort(404, 'FTP account does not belong to this domain.');
-        }
-
-        $this->deleteFtpAccount->handle($ftpAccount, $user);
+        $this->deleteFtpAccount->handle($ftpAccount, $context->actor);
 
         return back()->with('success', "FTP account '{$ftpAccount->username}' deleted.");
     }
@@ -565,13 +471,10 @@ class DomainController extends Controller
      */
     public function fixPermissions(Request $request, Domain $domain, FixDomainPermissionsAction $fixDomainPermissionsAction)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         try {
-            $res = $fixDomainPermissionsAction->handle($domain, $user);
+            $res = $fixDomainPermissionsAction->handle($domain, $context->actor);
         } catch (\Throwable $e) {
             return back()->with('error', $e->getMessage() ?: 'Failed to repair domain permissions.');
         }
@@ -602,20 +505,17 @@ class DomainController extends Controller
      */
     public function subdomains(Request $request): Response
     {
-        $user = Auth::user();
+        $user = $request->user();
 
-        $query = Domain::where('type', 'subdomain')->with(['user:id,username', 'parentDomain:id,domain']);
+        $subdomains = Domain::where('type', 'subdomain')
+            ->visibleTo($user)
+            ->with(['user:id,username', 'parentDomain:id,domain'])
+            ->latest()
+            ->paginate(20)
+            ->withQueryString();
 
-        if (! $user->isAdmin()) {
-            $query->where('user_id', $user->id);
-        }
-
-        $subdomains = $query->latest()->paginate(20)->withQueryString();
-
-        $baseDomains = Domain::where('type', '!=', 'subdomain');
-        if (! $user->isAdmin()) {
-            $baseDomains->where('user_id', $user->id);
-        }
+        $baseDomains = Domain::where('type', '!=', 'subdomain')
+            ->visibleTo($user);
 
         try {
             $phpVersions = $this->PhpRuntimeDriverInterface->listVersions();
@@ -635,8 +535,6 @@ class DomainController extends Controller
      */
     public function storeSubdomain(Request $request, CreateSubdomainAction $createSubdomainAction)
     {
-        $user = Auth::user();
-
         $validated = $request->validate([
             'subdomain_prefix' => ['required', 'string', 'regex:/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/'],
             'parent_domain_id' => ['required', 'exists:domains,id'],
@@ -647,9 +545,9 @@ class DomainController extends Controller
 
         $parentDomain = Domain::with('user.package')->findOrFail($validated['parent_domain_id']);
 
-        if (! $user->isAdmin() && $parentDomain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        Gate::authorize('update', $parentDomain);
+
+        $context = TenantContext::forOwnedResource($request->user(), $parentDomain);
 
         $subdomainFqdn = strtolower($validated['subdomain_prefix']).'.'.$parentDomain->domain;
 
@@ -657,20 +555,14 @@ class DomainController extends Controller
             return back()->withErrors(['subdomain_prefix' => "Subdomain '{$subdomainFqdn}' already exists."]);
         }
 
-        // Quota check
-        if (! $user->isAdmin() && $parentDomain->user && $parentDomain->user->package) {
-            $currentSubCount = Domain::where('user_id', $parentDomain->user_id)->where('type', 'subdomain')->count();
-            if ($currentSubCount >= $parentDomain->user->package->max_subdomains) {
-                return back()->withErrors(['subdomain_prefix' => "Subdomain limit reached ({$parentDomain->user->package->max_subdomains})."]);
-            }
-        }
-
         try {
-            $createSubdomainAction->handle($parentDomain, $validated['subdomain_prefix'], $user, [
+            $createSubdomainAction->handle($parentDomain, $validated['subdomain_prefix'], $context->actor, [
                 'php_version' => $validated['php_version'] ?? null,
                 'public_path' => $validated['public_path'] ?? null,
                 'ssl_enabled' => $validated['ssl_enabled'] ?? false,
             ]);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return back()->withErrors(['subdomain_prefix' => $e->getMessage()]);
         }
@@ -688,11 +580,6 @@ class DomainController extends Controller
      */
     public function toggleOpenBasedir(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
-
         $validated = $request->validate([
             'enabled' => ['required', 'boolean'],
         ]);

@@ -27,7 +27,7 @@ it('updates domain spam policy and dispatches filter reconcile when mail_filter 
     Queue::fake();
 
     $user = User::factory()->create(['username' => 'mailowner']);
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $user->id,
         'domain' => 'example.com',
         'ownership_source' => 'webserver',
@@ -118,7 +118,7 @@ it('updates spam policy via HTTP PUT endpoint with authorization and validation'
     $owner = User::factory()->create(['username' => 'tenantowner', 'role' => 'user']);
     $other = User::factory()->create(['username' => 'otheruser', 'role' => 'user']);
 
-    $domain = MailDomain::create([
+    $domain = MailDomain::forceCreate([
         'user_id' => $owner->id,
         'domain' => 'tenant.test',
         'ownership_source' => 'webserver',

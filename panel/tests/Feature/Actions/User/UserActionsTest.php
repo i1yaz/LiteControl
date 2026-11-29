@@ -269,7 +269,7 @@ class UserActionsTest extends TestCase
             'role' => 'user',
         ]);
 
-        $domain = Domain::create([
+        $domain = Domain::forceCreate([
             'user_id' => $user->id,
             'domain' => 'deleteme.org',
             'type' => 'primary',
