@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureAdmin;
 use App\Http\Middleware\EnsureModuleInstalled;
+use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetLocale;
 use Illuminate\Foundation\Application;
@@ -22,7 +23,12 @@ return Application::configure(basePath: dirname(__DIR__))
             HandleInertiaRequests::class,
         ]);
 
+        $middleware->api(append: [
+            EnsureUserIsActive::class,
+        ]);
+
         $middleware->alias([
+            'active' => EnsureUserIsActive::class,
             'admin' => EnsureAdmin::class,
             'module' => EnsureModuleInstalled::class,
         ]);

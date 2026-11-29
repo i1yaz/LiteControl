@@ -14,10 +14,6 @@ class StoreFtpUserRequest extends FormRequest
             return false;
         }
 
-        if ($user->isAdmin()) {
-            return true;
-        }
-
         $domainId = $this->input('domain_id');
         if (! $domainId) {
             return true;
@@ -30,7 +26,7 @@ class StoreFtpUserRequest extends FormRequest
             return true;
         }
 
-        return $domain->user_id === $user->id;
+        return $user->can('update', $domain);
     }
 
     /**

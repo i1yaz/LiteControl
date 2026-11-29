@@ -111,6 +111,22 @@ class ProcessGitHubWebhookAction
 
     private function handlePush(GitProvider $provider, IncomingWebhookPayload $incoming): WebhookProcessingResult
     {
+        $owner = $provider->user()->first();
+        if (! $owner || ! $owner->isActive()) {
+            Log::warning('Blocked GitHub push webhook for inactive provider owner.', [
+                'git_provider_id' => $provider->id,
+                'owner_id' => $provider->user_id,
+                'owner_status' => $owner?->status,
+                'delivery_id' => $incoming->deliveryId,
+            ]);
+
+            return new WebhookProcessingResult(
+                httpStatus: 403,
+                status: 'blocked',
+                reason: 'owner_suspended',
+            );
+        }
+
         $payload = $incoming->payload;
 
         if (($payload['deleted'] ?? false) === true) {

@@ -29,7 +29,7 @@ function createFtpTestDomain(User $owner, string $domainName): Domain
 
 function createFtpTestAccount(User $owner, Domain $domain, string $username, int $quotaMb = 100): FtpAccount
 {
-    return FtpAccount::create([
+    return FtpAccount::forceCreate([
         'user_id' => $owner->id,
         'domain_id' => $domain->id,
         'username' => $username,

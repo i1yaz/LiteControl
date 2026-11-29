@@ -9,12 +9,15 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Process;
 
 class DomainDeploymentEnvController extends Controller
 {
     public function show(Domain $domain): JsonResponse
     {
+        Gate::authorize('view', $domain);
+
         $domain->loadMissing('user');
         $linuxUser = $domain->user->username ?? $domain->user->name ?? 'www-data';
 
@@ -43,6 +46,8 @@ class DomainDeploymentEnvController extends Controller
 
     public function update(Request $request, Domain $domain): RedirectResponse
     {
+        Gate::authorize('update', $domain);
+
         $validated = $request->validate([
             'content' => ['required', 'string', 'max:65535'],
         ]);

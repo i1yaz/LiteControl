@@ -28,8 +28,10 @@ final class DeleteMailAccountAction
         $accountId = $account->id;
 
         $purge = DB::transaction(function () use ($actor, $account, $accountId, $email, $localPart, $domain): MailPendingPurge {
-            // Clean dependent local aliases pointing to this mailbox
-            MailAlias::where('destination_email', $email)->delete();
+            // Clean dependent local aliases pointing to this mailbox within the same mail domain
+            MailAlias::where('mail_domain_id', $account->mail_domain_id)
+                ->where('destination_email', $email)
+                ->delete();
 
             $account->delete();
 

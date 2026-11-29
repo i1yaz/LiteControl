@@ -75,7 +75,7 @@ class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebho
         ?string $commitAuthor = null,
     ): array {
         $configs = DomainDeploymentConfig::query()
-            ->with('domain:id,user_id,domain')
+            ->with(['domain:id,user_id,domain', 'domain.user:id,status'])
             ->where('source_mode', SourceMode::Provider->value)
             ->where('git_provider_id', $gitProviderId)
             ->where('remote_repo_id', $remoteRepoId)
@@ -100,6 +100,17 @@ class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebho
                     'domain_user_id' => $domain?->user_id,
                     'remote_repo_id' => $remoteRepoId,
                     'branch' => $branch,
+                ]);
+
+                continue;
+            }
+
+            if ($domain->user === null || ! $domain->user->isActive()) {
+                Log::warning('Blocked provider webhook deployment for inactive domain owner.', [
+                    'git_provider_id' => $gitProviderId,
+                    'domain_id' => $config->domain_id,
+                    'owner_id' => $domain->user_id,
+                    'owner_status' => $domain->user?->status,
                 ]);
 
                 continue;

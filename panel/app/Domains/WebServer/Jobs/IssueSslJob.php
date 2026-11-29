@@ -27,6 +27,21 @@ class IssueSslJob implements ShouldQueue
     public function handle(SslDriverInterface $sslDriver): void
     {
         $cacheKey = "ssl_issue_{$this->domain->id}";
+
+        $owner = $this->domain->user()->first();
+        if (! $owner || ! $owner->isActive()) {
+            Cache::put($cacheKey, 'failed', now()->addMinutes(30));
+
+            Log::warning('Aborted SSL issuance job for inactive owner.', [
+                'domain_id' => $this->domain->id,
+                'domain' => $this->domain->domain,
+                'owner_id' => $this->domain->user_id,
+                'owner_status' => $owner?->status,
+            ]);
+
+            return;
+        }
+
         Cache::put($cacheKey, 'provisioning', now()->addMinutes(30));
 
         try {

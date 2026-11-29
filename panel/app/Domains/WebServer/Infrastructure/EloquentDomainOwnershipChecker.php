@@ -17,4 +17,12 @@ class EloquentDomainOwnershipChecker implements DomainOwnershipCheckerInterface
             ->where('domain', $domain->value)
             ->exists();
     }
+
+    public function userOwnsDomainId(int $userId, int $domainId): bool
+    {
+        return Domain::query()
+            ->where('user_id', $userId)
+            ->where('id', $domainId)
+            ->exists();
+    }
 }

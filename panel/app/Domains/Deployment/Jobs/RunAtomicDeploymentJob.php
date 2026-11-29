@@ -20,6 +20,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -55,6 +56,23 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
         $cancelFlagPath = storage_path("app/deployments/domain_{$this->config->domain_id}/cancel_{$this->deployment->release_id}");
         if (File::exists($cancelFlagPath) || $this->deployment->fresh()?->status === 'failed') {
             File::delete($cancelFlagPath);
+
+            return;
+        }
+
+        $owner = $this->config->domain()->with('user')->first()?->user?->fresh();
+        if (! $owner || ! $owner->isActive()) {
+            $this->deployment->update([
+                'status' => 'failed',
+                'finished_at' => now(),
+            ]);
+
+            Log::warning('Aborted atomic deployment job for inactive owner.', [
+                'deployment_id' => $this->deployment->id,
+                'domain_id' => $this->config->domain_id,
+                'owner_id' => $owner?->id,
+                'owner_status' => $owner?->status,
+            ]);
 
             return;
         }

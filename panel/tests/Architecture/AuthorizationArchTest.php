@@ -3,19 +3,28 @@
 declare(strict_types=1);
 
 use App\Domains\Backup\Models\Backup;
+use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Backup\Policies\BackupPolicy;
+use App\Domains\Backup\Policies\BackupSchedulePolicy;
 use App\Domains\Database\Models\Database;
+use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\Database\Policies\DatabasePolicy;
+use App\Domains\Database\Policies\DatabaseUserPolicy;
 use App\Domains\HostingPlans\Policies\PackagePolicy;
 use App\Domains\Identity\Policies\UserPolicy;
 use App\Domains\Mail\Models\MailDomain;
+use App\Domains\Mail\Policies\MailAccountPolicy;
+use App\Domains\Mail\Policies\MailAliasPolicy;
+use App\Domains\Mail\Policies\MailDkimKeyPolicy;
 use App\Domains\Mail\Policies\MailDomainPolicy;
 use App\Domains\Shared\Contracts\TenantOwned;
 use App\Domains\Shared\Policies\OwnedResourcePolicy;
 use App\Domains\SourceControl\Models\GitProvider;
 use App\Domains\SourceControl\Policies\GitProviderPolicy;
 use App\Domains\WebServer\Models\Domain;
+use App\Domains\WebServer\Models\FtpAccount;
 use App\Domains\WebServer\Policies\DomainPolicy;
+use App\Domains\WebServer\Policies\FtpAccountPolicy;
 use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
@@ -24,10 +33,16 @@ uses(TestCase::class);
 arch('policies for TenantOwned models extend OwnedResourcePolicy')
     ->expect([
         DomainPolicy::class,
+        FtpAccountPolicy::class,
         BackupPolicy::class,
+        BackupSchedulePolicy::class,
         DatabasePolicy::class,
+        DatabaseUserPolicy::class,
         GitProviderPolicy::class,
         MailDomainPolicy::class,
+        MailAccountPolicy::class,
+        MailAliasPolicy::class,
+        MailDkimKeyPolicy::class,
     ])
     ->toExtend(OwnedResourcePolicy::class);
 
@@ -41,8 +56,11 @@ arch('special policies remain explicit and do not extend OwnedResourcePolicy')
 it('ensures every TenantOwned model has an OwnedResourcePolicy and excludes user_id from fillable', function (): void {
     $tenantOwnedModels = [
         Domain::class,
+        FtpAccount::class,
         Backup::class,
+        BackupSchedule::class,
         Database::class,
+        DatabaseUser::class,
         GitProvider::class,
         MailDomain::class,
     ];
@@ -61,30 +79,7 @@ it('ensures every TenantOwned model has an OwnedResourcePolicy and excludes user
     }
 });
 
-it('forbids direct isAdmin() calls in HTTP controllers outside the documented Phase 1B legacy allowlist', function (): void {
-    /**
-     * Explicit Phase 1B legacy allowlist.
-     * Phase 1A migrated controllers (DomainController, DomainDeploymentController,
-     * GitHubAppController, SourceControlController) and all newly created controllers
-     * are strictly forbidden from calling isAdmin() directly.
-     */
-    $legacyAllowlist = [
-        'Backup/BackupController.php',
-        'Database/DatabaseController.php',
-        'Deployment/DomainDeploymentHookController.php',
-        'FileManager/FileManagerController.php',
-        'Identity/UserController.php',
-        'Mail/MailAccountController.php',
-        'Mail/MailDkimController.php',
-        'Mail/MailDomainController.php',
-        'Mail/MailForwarderController.php',
-        'Mail/MailSpamFilterController.php',
-        'PhpRuntime/PhpController.php',
-        'Security/SecurityController.php',
-        'ServerOps/DashboardController.php',
-        'WebServer/FtpController.php',
-    ];
-
+it('forbids direct isAdmin() calls in all HTTP controllers', function (): void {
     $controllersDir = app_path('Http/Controllers');
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($controllersDir));
     $violations = [];
@@ -95,10 +90,6 @@ it('forbids direct isAdmin() calls in HTTP controllers outside the documented Ph
         }
 
         $relativePath = str_replace('\\', '/', substr($file->getPathname(), strlen($controllersDir) + 1));
-
-        if (in_array($relativePath, $legacyAllowlist, true)) {
-            continue;
-        }
 
         $contents = file_get_contents($file->getPathname());
         if ($contents !== false && preg_match('/->isAdmin\s*\(/', $contents) === 1) {

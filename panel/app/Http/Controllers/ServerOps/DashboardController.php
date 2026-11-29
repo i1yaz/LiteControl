@@ -9,6 +9,7 @@ use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -21,7 +22,7 @@ class DashboardController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $isAdmin = $user->isAdmin();
+        $isAdmin = Gate::allows('view-admin-dashboard');
 
         // Get server statistics from typed ServerDriverInterface
         $statsData = $this->serverDriver->getStats();
@@ -56,8 +57,8 @@ class DashboardController extends Controller
 
         // Standard User Dashboard Data
         $user->load('package');
-        $userDomains = Domain::where('user_id', $user->id)->get();
-        $userDatabases = DbModel::where('user_id', $user->id)->get();
+        $userDomains = Domain::query()->visibleTo($user)->get();
+        $userDatabases = DbModel::query()->visibleTo($user)->get();
 
         $userQuotas = [
             'disk_used_mb' => 150, // Mock or calculated

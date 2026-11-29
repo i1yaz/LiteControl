@@ -30,13 +30,14 @@ class AddBackupScheduleAction
         $actor = $actor ?? $targetUser;
 
         return DB::transaction(function () use ($targetUser, $frequency, $retentionCount, $destination, $actor, $ipAddress) {
-            $schedule = BackupSchedule::create([
-                'user_id' => $targetUser->id,
+            $schedule = new BackupSchedule([
                 'frequency' => $frequency->value,
                 'retention_count' => $retentionCount->value,
                 'destination' => $destination,
                 'is_active' => true,
             ]);
+            $schedule->user_id = $targetUser->id;
+            $schedule->save();
 
             $this->backupDriver->addSchedule($targetUser->username, $frequency, $retentionCount);
 

@@ -31,7 +31,7 @@ class DisconnectGitProviderAction
         bool $switchLinkedToManual = false,
         ?string $ipAddress = null,
     ): array {
-        if ($provider->user_id !== $actor->id) {
+        if (! $actor->isAdmin() && ! $provider->isOwnedBy($actor)) {
             throw new AuthorizationException('You are not authorized to disconnect this Source Control provider.');
         }
 

@@ -47,7 +47,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        if (Auth::user()->status === 'suspended') {
+        if (! Auth::user()->isActive()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -111,6 +111,16 @@ class AuthController extends Controller
             $this->clearTwoFactorSession($request);
 
             return redirect()->route('login');
+        }
+
+        if (! $user->isActive()) {
+            $this->clearTwoFactorSession($request);
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('login')->withErrors([
+                'username' => __('This account has been suspended. Please contact server administration.'),
+            ]);
         }
 
         $verified = false;

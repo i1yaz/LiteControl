@@ -8,7 +8,9 @@ use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\Identity\Enums\UserRole;
+use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\WebServer\Models\Domain;
+use App\Domains\WebServer\Models\FtpAccount;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -69,6 +71,16 @@ class User extends Authenticatable
     public function isReseller(): bool
     {
         return $this->role === UserRole::Reseller;
+    }
+
+    public function isActive(): bool
+    {
+        return ($this->status ?? 'active') === 'active';
+    }
+
+    public function isSuspended(): bool
+    {
+        return ! $this->isActive();
     }
 
     public function hasTwoFactorEnabled(): bool

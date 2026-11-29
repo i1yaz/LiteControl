@@ -53,8 +53,7 @@ class CreateFtpAccountAction
         $passwordHash = password_hash($data['password'], PASSWORD_DEFAULT);
 
         return DB::transaction(function () use ($user, $domain, $finalUsername, $passwordHash, $uid, $gid, $fullFtpDir, $data, $actor) {
-            $ftpAccount = FtpAccount::create([
-                'user_id' => $user->id,
+            $ftpAccount = new FtpAccount([
                 'domain_id' => $domain->id,
                 'username' => $finalUsername,
                 'password_hash' => $passwordHash,
@@ -64,6 +63,8 @@ class CreateFtpAccountAction
                 'quota_mb' => (int) ($data['quota_mb'] ?? 0),
                 'status' => 'active',
             ]);
+            $ftpAccount->user_id = $user->id;
+            $ftpAccount->save();
 
             $this->auditLogger?->log([
                 'user_id' => $actor->id,

@@ -6,8 +6,9 @@ namespace App\Domains\Mail\Policies;
 
 use App\Domains\Identity\Models\User;
 use App\Domains\Mail\Models\MailAccount;
+use App\Domains\Shared\Policies\OwnedResourcePolicy;
 
-class MailAccountPolicy
+class MailAccountPolicy extends OwnedResourcePolicy
 {
     public function viewAny(User $user): bool
     {
@@ -36,10 +37,6 @@ class MailAccountPolicy
 
     private function canAccess(User $user, MailAccount $mailAccount): bool
     {
-        if ($user->isAdmin()) {
-            return true;
-        }
-
-        return $mailAccount->mailDomain?->user_id === $user->id;
+        return $mailAccount->mailDomain !== null && $this->owns($user, $mailAccount->mailDomain);
     }
 }

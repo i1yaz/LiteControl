@@ -19,6 +19,7 @@ use App\Http\Requests\PhpRuntime\ManagePhpExtensionPackageRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -65,9 +66,7 @@ class PhpController extends Controller
      */
     public function updateIni(Request $request, UpdatePhpIniAction $updatePhpIniAction)
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required to modify PHP INI configuration.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         $validated = $request->validate([
             'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
@@ -91,9 +90,7 @@ class PhpController extends Controller
      */
     public function rawIni(Request $request)
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required to view raw PHP INI configuration.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         $validated = $request->validate([
             'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
@@ -119,9 +116,7 @@ class PhpController extends Controller
      */
     public function updateRawIni(Request $request, UpdatePhpRawIniAction $updatePhpRawIniAction)
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required to modify PHP INI configuration.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         $validated = $request->validate([
             'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
@@ -152,12 +147,10 @@ class PhpController extends Controller
     {
         $user = Auth::user();
 
-        $domainsQuery = Domain::with('user:id,username');
-        if (! $user->isAdmin()) {
-            $domainsQuery->where('user_id', $user->id);
-        }
-
-        $domains = $domainsQuery->latest()->get();
+        $domains = Domain::with('user:id,username')
+            ->visibleTo($user)
+            ->latest()
+            ->get();
 
         try {
             $versions = $this->phpCli->listVersions();
@@ -252,9 +245,7 @@ class PhpController extends Controller
      */
     public function versions(): Response
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         try {
             $allVersions = $this->phpCli->listVersions();
@@ -280,9 +271,7 @@ class PhpController extends Controller
      */
     public function installVersion(Request $request, InstallPhpVersionAction $installPhpVersionAction)
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         $validator = Validator::make($request->all(), [
             'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
@@ -346,9 +335,7 @@ class PhpController extends Controller
      */
     public function removeVersion(Request $request, RemovePhpVersionAction $removePhpVersionAction)
     {
-        if (! Auth::user()->isAdmin()) {
-            abort(403, 'Administrator privileges required.');
-        }
+        Gate::authorize('manage-php-runtime');
 
         $validated = $request->validate([
             'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],

@@ -9,6 +9,7 @@ use App\Domains\Database\ValueObjects\DatabaseName;
 use App\Domains\Database\ValueObjects\DatabaseUsername;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 class GrantDatabaseAccessAction
@@ -23,12 +24,18 @@ class GrantDatabaseAccessAction
      */
     public function handle(DatabaseUsername $username, Database $database, User $actor, ?string $ipAddress = null): void
     {
+        $dbUser = DatabaseUser::where('db_username', $username->value)->firstOrFail();
+
+        if ($dbUser->ownerId() !== $database->ownerId()) {
+            throw new AuthorizationException('Database user and target database must belong to the same owner.');
+        }
+
         $dbName = DatabaseName::fromString($database->db_name);
 
         $this->databaseDriver->grantUser($username, $dbName);
 
-        DB::transaction(function () use ($username, $database, $actor, $ipAddress) {
-            DatabaseUser::where('db_username', $username->value)->update(['database_id' => $database->id]);
+        DB::transaction(function () use ($dbUser, $username, $database, $actor, $ipAddress) {
+            $dbUser->update(['database_id' => $database->id]);
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

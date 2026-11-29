@@ -2,17 +2,18 @@
 
 namespace App\Domains\WebServer\Models;
 
-use App\Domains\Identity\Models\User;
+use App\Domains\Shared\Concerns\BelongsToTenant;
+use App\Domains\Shared\Contracts\TenantOwned;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class FtpAccount extends Model
+class FtpAccount extends Model implements TenantOwned
 {
+    use BelongsToTenant;
     use HasFactory;
 
     protected $fillable = [
-        'user_id',
         'domain_id',
         'username',
         'password_hash',
@@ -26,11 +27,6 @@ class FtpAccount extends Model
     protected $hidden = [
         'password_hash',
     ];
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
 
     public function domain(): BelongsTo
     {

@@ -10,12 +10,15 @@ use App\Domains\Deployment\Models\DomainDeploymentConfig;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class DeploymentWebhookController extends Controller
 {
     public function __invoke(Request $request, string $webhook_token): JsonResponse
     {
-        $config = DomainDeploymentConfig::where('webhook_token', $webhook_token)->first();
+        $config = DomainDeploymentConfig::with('domain.user')
+            ->where('webhook_token', $webhook_token)
+            ->first();
 
         if (! $config || $config->mode !== 'atomic') {
             return response()->json(['error' => 'Webhook not found or atomic mode disabled.'], 404);
@@ -23,6 +26,17 @@ class DeploymentWebhookController extends Controller
 
         if (! $this->verifySignature($request, $config)) {
             return response()->json(['error' => 'Invalid webhook signature.'], 403);
+        }
+
+        $owner = $config->domain?->user;
+        if (! $owner || ! $owner->isActive()) {
+            Log::warning('Blocked deployment webhook for inactive owner.', [
+                'domain_id' => $config->domain_id,
+                'owner_id' => $owner?->id,
+                'owner_status' => $owner?->status,
+            ]);
+
+            return response()->json(['error' => 'Account is suspended.'], 403);
         }
 
         $ref = (string) $request->input('ref', '');

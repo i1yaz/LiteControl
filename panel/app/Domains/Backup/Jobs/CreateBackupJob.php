@@ -10,6 +10,7 @@ use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
 
 class CreateBackupJob implements ShouldQueue
 {
@@ -26,6 +27,19 @@ class CreateBackupJob implements ShouldQueue
         BackupDriverInterface $backupDriver,
         ModuleRegistryQueryInterface $moduleRegistry,
     ): void {
+        $owner = $this->targetUser->fresh();
+        if (! $owner || ! $owner->isActive()) {
+            $this->backup->update(['status' => 'failed']);
+
+            Log::warning('Aborted backup creation job for inactive owner.', [
+                'backup_id' => $this->backup->id,
+                'owner_id' => $this->targetUser->id,
+                'owner_status' => $owner?->status,
+            ]);
+
+            return;
+        }
+
         $this->backup->update(['status' => 'provisioning']);
 
         try {

@@ -10,6 +10,7 @@ use App\Domains\Shared\Events\BackupRestored;
 use App\Domains\Shared\ValueObjects\SystemPath;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
 
 class RestoreBackupJob implements ShouldQueue
 {
@@ -24,6 +25,21 @@ class RestoreBackupJob implements ShouldQueue
 
     public function handle(BackupDriverInterface $backupDriver): void
     {
+        if ($this->backup !== null) {
+            $owner = $this->backup->user()->first();
+            if (! $owner || ! $owner->isActive()) {
+                $this->backup->update(['status' => 'failed']);
+
+                Log::warning('Aborted backup restore job for inactive owner.', [
+                    'backup_id' => $this->backup->id,
+                    'owner_id' => $this->backup->user_id,
+                    'owner_status' => $owner?->status,
+                ]);
+
+                return;
+            }
+        }
+
         $this->backup?->update(['status' => 'provisioning']);
 
         try {

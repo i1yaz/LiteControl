@@ -39,6 +39,7 @@ use Illuminate\Support\Facades\Route;
 Route::post('/theme/switch', [ThemeController::class, 'switch'])->name('theme.switch');
 Route::post('/locale', [LocaleController::class, 'update'])->name('locale.update');
 Route::get('/settings/source-control/github/callback', [GitHubAppController::class, 'callback'])
+    ->middleware('active')
     ->name('source-control.github.callback');
 
 Route::get('/', function () {
@@ -54,10 +55,13 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'destroy'])->name('logout');
-    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    // Impersonation revert
+    // Impersonation revert (kept accessible even if impersonated account is suspended)
     Route::post('/impersonation/revert', [UserController::class, 'revertImpersonation'])->name('impersonation.revert');
+});
+
+Route::middleware(['auth', 'active'])->group(function () {
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // Domains & Subdomains
     Route::get('/domains', [DomainController::class, 'index'])->middleware('can:viewAny,App\Domains\WebServer\Models\Domain')->name('domains.index');
@@ -94,62 +98,62 @@ Route::middleware('auth')->group(function () {
     Route::post('/domains/{domain}/deploy/cancel/{deployment}', [DomainDeploymentController::class, 'cancel'])->middleware('can:update,domain')->scopeBindings()->name('domains.deploy.cancel');
     Route::post('/domains/{domain}/deploy/rollback/{deployment}', [DomainDeploymentController::class, 'rollback'])->middleware('can:update,domain')->scopeBindings()->name('domains.deploy.rollback');
     Route::get('/domains/{domain}/deploy/logs/{deployment}', [DomainDeploymentController::class, 'log'])->middleware('can:view,domain')->scopeBindings()->name('domains.deploy.log');
-    Route::get('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'show'])->name('domains.deploy.env.show');
-    Route::put('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'update'])->name('domains.deploy.env.update');
-    Route::get('/domains/{domain}/deploy/pipeline', [DomainDeploymentHookController::class, 'pipeline'])->name('domains.deploy.pipeline.show');
-    Route::put('/domains/{domain}/deploy/pipeline/install-script', [DomainDeploymentHookController::class, 'updateInstallScript'])->name('domains.deploy.pipeline.install-script');
-    Route::post('/domains/{domain}/deploy/hooks', [DomainDeploymentHookController::class, 'store'])->name('domains.deploy.hooks.store');
-    Route::put('/domains/{domain}/deploy/hooks/reorder', [DomainDeploymentHookController::class, 'reorder'])->name('domains.deploy.hooks.reorder');
-    Route::put('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'update'])->name('domains.deploy.hooks.update');
-    Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->name('domains.deploy.hooks.destroy');
+    Route::get('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'show'])->middleware('can:view,domain')->name('domains.deploy.env.show');
+    Route::put('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'update'])->middleware('can:update,domain')->name('domains.deploy.env.update');
+    Route::get('/domains/{domain}/deploy/pipeline', [DomainDeploymentHookController::class, 'pipeline'])->middleware('can:view,domain')->name('domains.deploy.pipeline.show');
+    Route::put('/domains/{domain}/deploy/pipeline/install-script', [DomainDeploymentHookController::class, 'updateInstallScript'])->middleware('can:update,domain')->name('domains.deploy.pipeline.install-script');
+    Route::post('/domains/{domain}/deploy/hooks', [DomainDeploymentHookController::class, 'store'])->middleware('can:update,domain')->name('domains.deploy.hooks.store');
+    Route::put('/domains/{domain}/deploy/hooks/reorder', [DomainDeploymentHookController::class, 'reorder'])->middleware('can:update,domain')->name('domains.deploy.hooks.reorder');
+    Route::put('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'update'])->middleware('can:update,domain')->name('domains.deploy.hooks.update');
+    Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->middleware('can:update,domain')->name('domains.deploy.hooks.destroy');
 
     // PHP Management
     Route::get('/php/ini', [PhpController::class, 'ini'])->name('php.ini');
-    Route::get('/php/manager', [PhpController::class, 'manager'])->name('php.manager');
+    Route::get('/php/manager', [PhpController::class, 'manager'])->middleware('can:viewAny,App\Domains\WebServer\Models\Domain')->name('php.manager');
     Route::get('/php/extensions', [PhpController::class, 'extensions'])->name('php.extensions');
 
     // MySQL Databases
-    Route::get('/databases', [DatabaseController::class, 'index'])->name('databases.index');
-    Route::post('/databases', [DatabaseController::class, 'store'])->name('databases.store');
-    Route::delete('/databases/{database}', [DatabaseController::class, 'destroy'])->name('databases.destroy');
-    Route::post('/databases/users', [DatabaseController::class, 'storeUser'])->name('databases.users.store');
-    Route::post('/databases/users/{dbUser}/password', [DatabaseController::class, 'updatePassword'])->name('databases.users.password');
-    Route::delete('/databases/users/{dbUser}', [DatabaseController::class, 'destroyUser'])->name('databases.users.destroy');
-    Route::post('/databases/grant', [DatabaseController::class, 'grantPrivileges'])->name('databases.grant');
-    Route::get('/phpmyadmin/sso', [DatabaseController::class, 'phpmyadminSso'])->name('phpmyadmin.sso');
+    Route::get('/databases', [DatabaseController::class, 'index'])->middleware('can:viewAny,App\Domains\Database\Models\Database')->name('databases.index');
+    Route::post('/databases', [DatabaseController::class, 'store'])->middleware('can:create,App\Domains\Database\Models\Database')->name('databases.store');
+    Route::delete('/databases/{database}', [DatabaseController::class, 'destroy'])->middleware('can:delete,database')->name('databases.destroy');
+    Route::post('/databases/users', [DatabaseController::class, 'storeUser'])->middleware('can:create,App\Domains\Database\Models\DatabaseUser')->name('databases.users.store');
+    Route::post('/databases/users/{dbUser}/password', [DatabaseController::class, 'updatePassword'])->middleware('can:update,dbUser')->name('databases.users.password');
+    Route::delete('/databases/users/{dbUser}', [DatabaseController::class, 'destroyUser'])->middleware('can:delete,dbUser')->name('databases.users.destroy');
+    Route::post('/databases/grant', [DatabaseController::class, 'grantPrivileges'])->middleware('can:viewAny,App\Domains\Database\Models\Database')->name('databases.grant');
+    Route::get('/phpmyadmin/sso', [DatabaseController::class, 'phpmyadminSso'])->middleware('can:access-phpmyadmin-sso')->name('phpmyadmin.sso');
 
     // Email Management
     Route::middleware('module:mail_core')->group(function () {
-        Route::get('/email/domains', [MailDomainController::class, 'index'])->name('email.domains.index');
-        Route::post('/email/domains', [MailDomainController::class, 'store'])->name('email.domains.store');
-        Route::put('/email/domains/{mailDomain}', [MailDomainController::class, 'update'])->name('email.domains.update');
-        Route::delete('/email/domains/{mailDomain}', [MailDomainController::class, 'destroy'])->name('email.domains.destroy');
-        Route::get('/email/accounts', [MailAccountController::class, 'index'])->name('email.accounts.index');
-        Route::get('/email/domains/dns-challenge', [MailAccountController::class, 'dnsVerificationChallenge'])->name('email.domains.dns-challenge');
-        Route::post('/email/domains/{mailDomain}/issue-tls', [MailAccountController::class, 'issueStandaloneTls'])->name('email.domains.issue-tls');
-        Route::post('/email/accounts', [MailAccountController::class, 'store'])->name('email.accounts.store');
-        Route::put('/email/accounts/{mailAccount}', [MailAccountController::class, 'update'])->name('email.accounts.update');
-        Route::delete('/email/accounts/{mailAccount}', [MailAccountController::class, 'destroy'])->name('email.accounts.destroy');
-        Route::get('/email/forwarders', [MailForwarderController::class, 'index'])->name('email.forwarders.index');
-        Route::post('/email/forwarders', [MailForwarderController::class, 'store'])->name('email.forwarders.store');
-        Route::put('/email/forwarders/{mailAlias}', [MailForwarderController::class, 'update'])->name('email.forwarders.update');
-        Route::delete('/email/forwarders/{mailAlias}', [MailForwarderController::class, 'destroy'])->name('email.forwarders.destroy');
-        Route::get('/email/dkim', [MailDkimController::class, 'index'])->name('email.dkim.index');
-        Route::post('/email/dkim', [MailDkimController::class, 'store'])->name('email.dkim.store');
-        Route::post('/email/dkim/{mailDkimKey}/verify', [MailDkimController::class, 'verify'])->name('email.dkim.verify');
-        Route::post('/email/dkim/domains/{mailDomain}/verify-dns', [MailDkimController::class, 'verifyDns'])->name('email.dkim.verify-dns');
-        Route::get('/email/spam', [MailSpamFilterController::class, 'index'])->name('email.spam.index');
-        Route::get('/email/spam-filter', [MailSpamFilterController::class, 'index'])->name('email.spam-filter.index');
-        Route::put('/email/domains/{mailDomain}/spam-policy', [MailSpamFilterController::class, 'update'])->name('email.domains.spam-policy.update');
+        Route::get('/email/domains', [MailDomainController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailDomain')->name('email.domains.index');
+        Route::post('/email/domains', [MailDomainController::class, 'store'])->middleware('can:create,App\Domains\Mail\Models\MailDomain')->name('email.domains.store');
+        Route::put('/email/domains/{mailDomain}', [MailDomainController::class, 'update'])->middleware('can:update,mailDomain')->name('email.domains.update');
+        Route::delete('/email/domains/{mailDomain}', [MailDomainController::class, 'destroy'])->middleware('can:delete,mailDomain')->name('email.domains.destroy');
+        Route::get('/email/accounts', [MailAccountController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailAccount')->name('email.accounts.index');
+        Route::get('/email/domains/dns-challenge', [MailAccountController::class, 'dnsVerificationChallenge'])->middleware('can:create,App\Domains\Mail\Models\MailDomain')->name('email.domains.dns-challenge');
+        Route::post('/email/domains/{mailDomain}/issue-tls', [MailAccountController::class, 'issueStandaloneTls'])->middleware('can:update,mailDomain')->name('email.domains.issue-tls');
+        Route::post('/email/accounts', [MailAccountController::class, 'store'])->middleware('can:create,App\Domains\Mail\Models\MailAccount')->name('email.accounts.store');
+        Route::put('/email/accounts/{mailAccount}', [MailAccountController::class, 'update'])->middleware('can:update,mailAccount')->name('email.accounts.update');
+        Route::delete('/email/accounts/{mailAccount}', [MailAccountController::class, 'destroy'])->middleware('can:delete,mailAccount')->name('email.accounts.destroy');
+        Route::get('/email/forwarders', [MailForwarderController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailAlias')->name('email.forwarders.index');
+        Route::post('/email/forwarders', [MailForwarderController::class, 'store'])->middleware('can:create,App\Domains\Mail\Models\MailAlias')->name('email.forwarders.store');
+        Route::put('/email/forwarders/{mailAlias}', [MailForwarderController::class, 'update'])->middleware('can:update,mailAlias')->name('email.forwarders.update');
+        Route::delete('/email/forwarders/{mailAlias}', [MailForwarderController::class, 'destroy'])->middleware('can:delete,mailAlias')->name('email.forwarders.destroy');
+        Route::get('/email/dkim', [MailDkimController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailDomain')->name('email.dkim.index');
+        Route::post('/email/dkim', [MailDkimController::class, 'store'])->middleware('can:create,App\Domains\Mail\Models\MailDkimKey')->name('email.dkim.store');
+        Route::post('/email/dkim/{mailDkimKey}/verify', [MailDkimController::class, 'verify'])->middleware('can:update,mailDkimKey')->name('email.dkim.verify');
+        Route::post('/email/dkim/domains/{mailDomain}/verify-dns', [MailDkimController::class, 'verifyDns'])->middleware('can:update,mailDomain')->name('email.dkim.verify-dns');
+        Route::get('/email/spam', [MailSpamFilterController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailDomain')->name('email.spam.index');
+        Route::get('/email/spam-filter', [MailSpamFilterController::class, 'index'])->middleware('can:viewAny,App\Domains\Mail\Models\MailDomain')->name('email.spam-filter.index');
+        Route::put('/email/domains/{mailDomain}/spam-policy', [MailSpamFilterController::class, 'update'])->middleware('can:update,mailDomain')->name('email.domains.spam-policy.update');
     });
 
     // FTP Management
     Route::middleware('module:ftp')->group(function () {
-        Route::get('/ftp', [FtpController::class, 'index'])->name('ftp.index');
-        Route::post('/ftp', [FtpController::class, 'store'])->name('ftp.store');
-        Route::put('/ftp/{ftpUser}', [FtpController::class, 'update'])->name('ftp.update');
-        Route::patch('/ftp/{ftpUser}/password', [FtpController::class, 'updatePassword'])->name('ftp.password');
-        Route::delete('/ftp/{ftpUser}', [FtpController::class, 'destroy'])->name('ftp.destroy');
+        Route::get('/ftp', [FtpController::class, 'index'])->middleware('can:viewAny,App\Domains\WebServer\Models\FtpAccount')->name('ftp.index');
+        Route::post('/ftp', [FtpController::class, 'store'])->middleware('can:create,App\Domains\WebServer\Models\FtpAccount')->name('ftp.store');
+        Route::put('/ftp/{ftpUser}', [FtpController::class, 'update'])->middleware('can:update,ftpUser')->name('ftp.update');
+        Route::patch('/ftp/{ftpUser}/password', [FtpController::class, 'updatePassword'])->middleware('can:update,ftpUser')->name('ftp.password');
+        Route::delete('/ftp/{ftpUser}', [FtpController::class, 'destroy'])->middleware('can:delete,ftpUser')->name('ftp.destroy');
     });
 
     // Web File Manager
@@ -163,18 +167,18 @@ Route::middleware('auth')->group(function () {
     Route::post('/files/upload', [FileManagerController::class, 'upload'])->name('files.upload');
 
     // Backup & Restore
-    Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
-    Route::post('/backups/create', [BackupController::class, 'create'])->name('backups.create');
-    Route::post('/backups/restore', [BackupController::class, 'restore'])->name('backups.restore');
-    Route::delete('/backups/{backup}', [BackupController::class, 'destroy'])->name('backups.destroy');
-    Route::post('/backups/schedules', [BackupController::class, 'storeSchedule'])->name('backups.schedules.store');
-    Route::delete('/backups/schedules/{schedule}', [BackupController::class, 'destroySchedule'])->name('backups.schedules.destroy');
+    Route::get('/backups', [BackupController::class, 'index'])->middleware('can:viewAny,App\Domains\Backup\Models\Backup')->name('backups.index');
+    Route::post('/backups/create', [BackupController::class, 'create'])->middleware('can:create,App\Domains\Backup\Models\Backup')->name('backups.create');
+    Route::post('/backups/restore', [BackupController::class, 'restore'])->middleware('can:viewAny,App\Domains\Backup\Models\Backup')->name('backups.restore');
+    Route::delete('/backups/{backup}', [BackupController::class, 'destroy'])->middleware('can:delete,backup')->name('backups.destroy');
+    Route::post('/backups/schedules', [BackupController::class, 'storeSchedule'])->middleware('can:create,App\Domains\Backup\Models\BackupSchedule')->name('backups.schedules.store');
+    Route::delete('/backups/schedules/{schedule}', [BackupController::class, 'destroySchedule'])->middleware('can:delete,schedule')->name('backups.schedules.destroy');
 
     // Security (User + Admin accessible)
-    Route::get('/security/ssl', [SecurityController::class, 'ssl'])->name('security.ssl');
-    Route::post('/security/ssl/issue', [SecurityController::class, 'issueSsl'])->name('security.ssl.issue');
-    Route::post('/security/ssl/custom', [SecurityController::class, 'customSsl'])->name('security.ssl.custom');
-    Route::post('/security/ssl/{domain}/renew', [SecurityController::class, 'renewSsl'])->name('security.ssl.renew');
+    Route::get('/security/ssl', [SecurityController::class, 'ssl'])->middleware('can:viewAny,App\Domains\WebServer\Models\Domain')->name('security.ssl');
+    Route::post('/security/ssl/issue', [SecurityController::class, 'issueSsl'])->middleware('can:viewAny,App\Domains\WebServer\Models\Domain')->name('security.ssl.issue');
+    Route::post('/security/ssl/custom', [SecurityController::class, 'customSsl'])->middleware('can:viewAny,App\Domains\WebServer\Models\Domain')->name('security.ssl.custom');
+    Route::post('/security/ssl/{domain}/renew', [SecurityController::class, 'renewSsl'])->middleware('can:update,domain')->name('security.ssl.renew');
     Route::get('/security/password', [SecurityController::class, 'password'])->name('security.password');
     Route::post('/security/password', [SecurityController::class, 'updatePassword'])->name('security.password.update');
     Route::get('/security/two-factor', [SecurityController::class, 'twoFactor'])->name('security.two-factor');
@@ -182,48 +186,55 @@ Route::middleware('auth')->group(function () {
     Route::post('/security/two-factor/toggle', [SecurityController::class, 'toggleTwoFactor'])->name('security.two-factor.toggle');
 
     // Per-Domain WAF (Site-Owner + Admin, authorization-scoped via DomainPolicy)
-    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->name('domains.waf.show');
-    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->name('domains.waf.update');
-    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->name('domains.waf.logs');
-    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->name('domains.waf.exclusions.store');
-    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->name('domains.waf.exclusions.destroy');
+    Route::get('/domains/{domain}/waf', [DomainWafController::class, 'show'])->middleware('can:view,domain')->name('domains.waf.show');
+    Route::put('/domains/{domain}/waf', [DomainWafController::class, 'update'])->middleware('can:update,domain')->name('domains.waf.update');
+    Route::get('/domains/{domain}/waf/logs', [DomainWafController::class, 'logs'])->middleware('can:view,domain')->name('domains.waf.logs');
+    Route::post('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'addExclusion'])->middleware('can:update,domain')->name('domains.waf.exclusions.store');
+    Route::delete('/domains/{domain}/waf/exclusions', [DomainWafController::class, 'removeExclusion'])->middleware('can:update,domain')->name('domains.waf.exclusions.destroy');
 
     // Source Control — Settings, GitHub App Manifest & Setup Flow
     Route::get('/settings/source-control', [SourceControlController::class, 'index'])
+        ->middleware('can:viewAny,App\Domains\SourceControl\Models\GitProvider')
         ->name('source-control.index');
     Route::delete('/settings/source-control/providers/{gitProvider}', [SourceControlController::class, 'destroy'])
+        ->middleware('can:delete,gitProvider')
         ->name('source-control.providers.destroy');
     Route::get('/settings/source-control/providers/{gitProvider}/repositories', [SourceControlController::class, 'repositories'])
+        ->middleware('can:view,gitProvider')
         ->name('source-control.providers.repositories');
     Route::get('/settings/source-control/providers/{gitProvider}/branches', [SourceControlController::class, 'branches'])
+        ->middleware('can:view,gitProvider')
         ->name('source-control.providers.branches');
     Route::post('/settings/source-control/github/manifest', [GitHubAppController::class, 'manifest'])
+        ->middleware('can:viewAny,App\Domains\SourceControl\Models\GitProvider')
         ->name('source-control.github.manifest');
     Route::get('/settings/source-control/github/setup', [GitHubAppController::class, 'setup'])
         ->name('source-control.github.setup');
     Route::post('/settings/source-control/providers/{gitProvider}/repair-webhook', [GitHubAppController::class, 'repairWebhook'])
+        ->middleware('can:update,gitProvider')
         ->name('source-control.providers.repair-webhook');
     Route::get('/settings/source-control/providers/{gitProvider}/health', [GitHubAppController::class, 'health'])
+        ->middleware('can:view,gitProvider')
         ->name('source-control.providers.health');
 
     // Admin Only Routes
     Route::middleware('admin')->group(function () {
         // Users Management
-        Route::get('/users', [UserController::class, 'index'])->name('users.index');
-        Route::get('/users/create', [UserController::class, 'create'])->name('users.create');
-        Route::post('/users', [UserController::class, 'store'])->name('users.store');
-        Route::put('/users/{user}', [UserController::class, 'update'])->name('users.update');
-        Route::patch('/users/{user}/php-cli-version', [UserController::class, 'updatePhpCliVersion'])->name('users.php-cli-version');
-        Route::post('/users/{user}/suspend', [UserController::class, 'suspend'])->name('users.suspend');
-        Route::post('/users/{user}/unsuspend', [UserController::class, 'unsuspend'])->name('users.unsuspend');
-        Route::delete('/users/{user}', [UserController::class, 'destroy'])->name('users.destroy');
-        Route::post('/users/{user}/impersonate', [UserController::class, 'impersonate'])->name('users.impersonate');
+        Route::get('/users', [UserController::class, 'index'])->middleware('can:viewAny,App\Domains\Identity\Models\User')->name('users.index');
+        Route::get('/users/create', [UserController::class, 'create'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.create');
+        Route::post('/users', [UserController::class, 'store'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.store');
+        Route::put('/users/{user}', [UserController::class, 'update'])->middleware('can:update,user')->name('users.update');
+        Route::patch('/users/{user}/php-cli-version', [UserController::class, 'updatePhpCliVersion'])->middleware('can:update,user')->name('users.php-cli-version');
+        Route::post('/users/{user}/suspend', [UserController::class, 'suspend'])->middleware('can:update,user')->name('users.suspend');
+        Route::post('/users/{user}/unsuspend', [UserController::class, 'unsuspend'])->middleware('can:update,user')->name('users.unsuspend');
+        Route::delete('/users/{user}', [UserController::class, 'destroy'])->middleware('can:delete,user')->name('users.destroy');
+        Route::post('/users/{user}/impersonate', [UserController::class, 'impersonate'])->middleware('can:impersonate,user')->name('users.impersonate');
 
         // Packages Management
-        Route::get('/packages', [PackageController::class, 'index'])->name('packages.index');
-        Route::post('/packages', [PackageController::class, 'store'])->name('packages.store');
-        Route::put('/packages/{package}', [PackageController::class, 'update'])->name('packages.update');
-        Route::delete('/packages/{package}', [PackageController::class, 'destroy'])->name('packages.destroy');
+        Route::get('/packages', [PackageController::class, 'index'])->middleware('can:viewAny,App\Domains\HostingPlans\Models\Package')->name('packages.index');
+        Route::post('/packages', [PackageController::class, 'store'])->middleware('can:create,App\Domains\HostingPlans\Models\Package')->name('packages.store');
+        Route::put('/packages/{package}', [PackageController::class, 'update'])->middleware('can:update,package')->name('packages.update');
+        Route::delete('/packages/{package}', [PackageController::class, 'destroy'])->middleware('can:delete,package')->name('packages.destroy');
 
         // Admin PHP Actions
         Route::post('/php/ini', [PhpController::class, 'updateIni'])->name('php.ini.update');

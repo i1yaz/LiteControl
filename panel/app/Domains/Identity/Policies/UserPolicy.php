@@ -36,4 +36,9 @@ class UserPolicy
 
         return $actor->isAdmin();
     }
+
+    public function impersonate(User $actor, User $target): bool
+    {
+        return $actor->isAdmin() && ! $target->isAdmin() && $target->isActive();
+    }
 }

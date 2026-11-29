@@ -21,6 +21,7 @@ use App\Http\Requests\Deployment\UpdateInstallScriptRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 class DomainDeploymentHookController extends Controller
@@ -30,7 +31,7 @@ class DomainDeploymentHookController extends Controller
         Domain $domain,
         GetDeploymentPipelineAction $action,
     ): JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('view', $domain);
         $config = $this->resolveConfig($domain);
 
         return response()->json($action->execute($config));
@@ -42,7 +43,7 @@ class DomainDeploymentHookController extends Controller
         UpdateInstallScriptAction $action,
         GetDeploymentPipelineAction $getPipeline,
     ): RedirectResponse|JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('update', $domain);
         $config = $this->resolveConfig($domain);
 
         $updated = $action->execute($config, $request->validated('install_script'));
@@ -62,7 +63,7 @@ class DomainDeploymentHookController extends Controller
         Domain $domain,
         CreateDeploymentHookAction $action,
     ): RedirectResponse|JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('update', $domain);
         $config = $this->resolveConfig($domain);
         $validated = $request->validated();
 
@@ -91,7 +92,7 @@ class DomainDeploymentHookController extends Controller
         DomainDeploymentHook $hook,
         UpdateDeploymentHookAction $action,
     ): RedirectResponse|JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('update', $domain);
         $config = $this->resolveConfig($domain);
         $validated = $request->validated();
 
@@ -121,7 +122,7 @@ class DomainDeploymentHookController extends Controller
         ReorderDeploymentHooksAction $action,
         GetDeploymentPipelineAction $getPipeline,
     ): RedirectResponse|JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('update', $domain);
         $config = $this->resolveConfig($domain);
 
         /** @var list<array{id: int|string, slot: string, sort_order: int|string}> $hooks */
@@ -142,7 +143,7 @@ class DomainDeploymentHookController extends Controller
         Domain $domain,
         DomainDeploymentHook $hook,
     ): RedirectResponse|JsonResponse {
-        $this->authorizeDomainAccess($request, $domain);
+        Gate::authorize('update', $domain);
         $config = DomainDeploymentConfig::query()->where('domain_id', $domain->id)->firstOrFail();
         abort_unless((int) $hook->config_id === (int) $config->id, 404);
 
@@ -153,15 +154,6 @@ class DomainDeploymentHookController extends Controller
         }
 
         return back()->with('success', 'Deployment hook deleted.');
-    }
-
-    private function authorizeDomainAccess(Request $request, Domain $domain): void
-    {
-        $user = $request->user();
-        abort_unless(
-            $user !== null && ($user->isAdmin() || (int) $domain->user_id === (int) $user->id),
-            403,
-        );
     }
 
     private function resolveConfig(Domain $domain): DomainDeploymentConfig

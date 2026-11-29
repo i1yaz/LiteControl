@@ -19,6 +19,10 @@ final class RollbackDeploymentAction
      */
     public function execute(Domain $domain, DomainDeployment $targetDeployment): DomainDeployment
     {
+        if ((int) $targetDeployment->domain_id !== (int) $domain->id) {
+            throw new RuntimeException('Target deployment does not belong to the specified domain.');
+        }
+
         $domain->loadMissing('user');
         $config = DomainDeploymentConfig::where('domain_id', $domain->id)->first();
 

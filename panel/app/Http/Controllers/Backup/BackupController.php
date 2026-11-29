@@ -12,11 +12,12 @@ use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Backup\ValueObjects\BackupFrequency;
 use App\Domains\Backup\ValueObjects\RetentionCount;
 use App\Domains\Identity\Models\User;
-use App\Domains\Shared\ValueObjects\SystemPath;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Backup\CreateBackupRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -32,43 +33,38 @@ class BackupController extends Controller
     public function index(Request $request): Response
     {
         $user = Auth::user();
+        $canViewAllUsers = $user->can('viewAny', User::class);
 
-        $query = Backup::with('user:id,username');
-        $scheduleQuery = BackupSchedule::with('user:id,username');
+        $backups = Backup::with('user:id,username')
+            ->visibleTo($user)
+            ->latest()
+            ->get();
 
-        if (! $user->isAdmin()) {
-            $query->where('user_id', $user->id);
-            $scheduleQuery->where('user_id', $user->id);
-        }
-
-        $backups = $query->latest()->get();
-        $schedules = $scheduleQuery->latest()->get();
+        $schedules = BackupSchedule::with('user:id,username')
+            ->visibleTo($user)
+            ->latest()
+            ->get();
 
         // Also fetch filesystem backups reported by lc-cli
-        $cliBackups = $this->backupDriver->listBackups($user->isAdmin() ? null : $user->username);
+        $cliBackups = $this->backupDriver->listBackups($canViewAllUsers ? null : $user->username);
 
         return Inertia::render('Backup/Index', [
             'backups' => $backups,
             'cliBackups' => $cliBackups,
             'schedules' => $schedules,
-            'users' => $user->isAdmin() ? User::where('role', 'user')->get(['id', 'username']) : [],
+            'users' => $canViewAllUsers ? User::where('role', 'user')->get(['id', 'username']) : [],
         ]);
     }
 
     /**
      * Create an on-demand full backup.
      */
-    public function create(Request $request, CreateBackupAction $createBackupAction)
+    public function create(CreateBackupRequest $request, CreateBackupAction $createBackupAction)
     {
-        $user = Auth::user();
-
-        $targetUser = $user;
-        if ($user->isAdmin() && $request->filled('user_id')) {
-            $targetUser = User::findOrFail($request->input('user_id'));
-        }
+        $context = $request->tenantContext('user_id');
 
         try {
-            $backup = $createBackupAction->handle($targetUser, $user, $request->ip());
+            $backup = $createBackupAction->handle($context->owner, $context->actor, $request->ip());
 
             return back()->with('success', "Backup '{$backup->filename}' created successfully.");
         } catch (LcCliException $e) {
@@ -86,11 +82,18 @@ class BackupController extends Controller
         $user = Auth::user();
 
         $validated = $request->validate([
-            'backup_path' => ['required', 'string'],
+            'backup_id' => ['nullable', 'integer'],
+            'backup_path' => ['required_without:backup_id', 'nullable', 'string'],
         ]);
 
+        $backup = ! empty($validated['backup_id'])
+            ? Backup::findOrFail((int) $validated['backup_id'])
+            : Backup::where('path', $validated['backup_path'])->firstOrFail();
+
+        Gate::authorize('restore', $backup);
+
         try {
-            $restoreBackupAction->handle(new SystemPath($validated['backup_path']), $user, $request->ip());
+            $restoreBackupAction->handle($backup, $user, $request->ip());
 
             return back()->with('success', 'Backup restored successfully.');
         } catch (LcCliException $e) {
@@ -105,11 +108,7 @@ class BackupController extends Controller
      */
     public function destroy(Request $request, Backup $backup)
     {
-        $user = Auth::user();
-
-        if (! $user->isAdmin() && $backup->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        Gate::authorize('delete', $backup);
 
         if (file_exists($backup->path)) {
             @unlink($backup->path);
@@ -160,14 +159,10 @@ class BackupController extends Controller
         BackupSchedule $schedule,
         RemoveBackupScheduleAction $removeBackupScheduleAction
     ) {
-        $user = Auth::user();
-
-        if (! $user->isAdmin() && $schedule->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        Gate::authorize('delete', $schedule);
 
         try {
-            $removeBackupScheduleAction->handle($schedule, $user, $request->ip());
+            $removeBackupScheduleAction->handle($schedule, $request->user(), $request->ip());
 
             return back()->with('success', 'Backup schedule removed.');
         } catch (LcCliException $e) {

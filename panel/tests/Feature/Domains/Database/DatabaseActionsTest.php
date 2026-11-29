@@ -55,7 +55,7 @@ class DatabaseActionsTest extends TestCase
             'size_bytes' => 0,
         ]);
 
-        $this->databaseUser = DatabaseUser::create([
+        $this->databaseUser = DatabaseUser::forceCreate([
             'user_id' => $this->user->id,
             'database_id' => $this->database->id,
             'db_username' => 'testuser_dbuser',

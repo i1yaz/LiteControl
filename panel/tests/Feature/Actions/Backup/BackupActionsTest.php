@@ -99,6 +99,14 @@ class BackupActionsTest extends TestCase
     public function test_restore_backup_action(): void
     {
         $path = new SystemPath('/home/backupuser/backups/backup.tar.gz');
+        $backup = Backup::forceCreate([
+            'user_id' => $this->user->id,
+            'filename' => 'backup.tar.gz',
+            'path' => $path->fullPath,
+            'size_bytes' => 1024,
+            'type' => 'manual',
+            'status' => 'active',
+        ]);
 
         $cliMock = Mockery::mock(BackupDriverInterface::class);
         $cliMock->shouldReceive('restoreBackup')
@@ -108,7 +116,7 @@ class BackupActionsTest extends TestCase
 
         $this->app->instance(BackupDriverInterface::class, $cliMock);
         $action = new RestoreBackupAction($cliMock);
-        $res = $action->handle($path, $this->user, '127.0.0.1');
+        $res = $action->handle($backup, $this->user, '127.0.0.1');
 
         $this->assertEquals(['status' => 'queued', 'path' => $path->fullPath], $res);
         $this->assertDatabaseHas('audit_logs', [
@@ -152,7 +160,7 @@ class BackupActionsTest extends TestCase
 
     public function test_remove_backup_schedule_action(): void
     {
-        $schedule = BackupSchedule::create([
+        $schedule = BackupSchedule::forceCreate([
             'user_id' => $this->user->id,
             'frequency' => 'weekly',
             'retention_count' => 4,

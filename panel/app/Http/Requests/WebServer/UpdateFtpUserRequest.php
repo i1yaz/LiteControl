@@ -17,7 +17,7 @@ class UpdateFtpUserRequest extends FormRequest
             return false;
         }
 
-        return $user->isAdmin() || $ftpUser->domain->user_id === $user->id;
+        return $user->can('update', $ftpUser);
     }
 
     /**

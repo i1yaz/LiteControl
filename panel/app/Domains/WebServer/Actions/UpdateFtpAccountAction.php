@@ -6,6 +6,7 @@ use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\WebServer\Contracts\FtpDriverInterface;
 use App\Domains\WebServer\Models\FtpAccount;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -23,6 +24,11 @@ class UpdateFtpAccountAction
     {
         $actor = $actor ?? Auth::user();
         $domain = $ftpAccount->domain;
+
+        if ($domain === null || $ftpAccount->ownerId() !== $domain->ownerId()) {
+            throw new AuthorizationException('FTP account and domain must belong to the same owner.');
+        }
+
         $owner = $domain->user;
 
         $rawSubdir = trim((string) ($data['dir'] ?? ''), ' /\\');

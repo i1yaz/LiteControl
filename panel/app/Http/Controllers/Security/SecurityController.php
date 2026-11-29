@@ -23,6 +23,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
@@ -44,13 +45,11 @@ class SecurityController extends Controller
     public function ssl(Request $request): Response
     {
         $user = Auth::user();
-        $query = Domain::query()->with('user:id,username');
-
-        if (! $user->isAdmin()) {
-            $query->where('user_id', $user->id);
-        }
-
-        $domains = $query->latest()->get();
+        $domains = Domain::query()
+            ->with('user:id,username')
+            ->visibleTo($user)
+            ->latest()
+            ->get();
 
         return Inertia::render('Security/Ssl', [
             'domains' => $domains,
@@ -69,9 +68,7 @@ class SecurityController extends Controller
 
         $domain = Domain::findOrFail($validated['domain_id']);
 
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403);
-        }
+        Gate::authorize('update', $domain);
 
         $res = $this->issueSsl->handle($domain, $user);
 
@@ -96,9 +93,7 @@ class SecurityController extends Controller
 
         $domain = Domain::findOrFail($validated['domain_id']);
 
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403);
-        }
+        Gate::authorize('update', $domain);
 
         $res = $this->installCustomSsl->handle($domain, $validated['certificate'], $validated['private_key'], $user);
 
@@ -114,12 +109,9 @@ class SecurityController extends Controller
      */
     public function renewSsl(Request $request, Domain $domain)
     {
-        $user = Auth::user();
-        if (! $user->isAdmin() && $domain->user_id !== $user->id) {
-            abort(403);
-        }
+        Gate::authorize('update', $domain);
 
-        $res = $this->issueSsl->handle($domain, $user, true);
+        $res = $this->issueSsl->handle($domain, $request->user(), true);
 
         if (($res['status'] ?? '') === 'error') {
             return redirect()->back()->with('error', $res['message'] ?? 'Failed to renew SSL certificate.');

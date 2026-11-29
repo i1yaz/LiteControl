@@ -35,13 +35,10 @@ class MailDkimController extends Controller
     ): Response {
         $user = $request->user();
 
-        $mailDomainsQuery = MailDomain::query()->orderBy('domain');
-
-        if (! $user->isAdmin()) {
-            $mailDomainsQuery->where('user_id', $user->id);
-        }
-
-        $mailDomains = $mailDomainsQuery->get();
+        $mailDomains = MailDomain::query()
+            ->visibleTo($user)
+            ->orderBy('domain')
+            ->get();
 
         $domainFilter = strtolower(trim((string) $request->query('domain', '')));
         /** @var MailDomain|null $selectedDomainModel */

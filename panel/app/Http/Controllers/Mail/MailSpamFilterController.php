@@ -22,13 +22,10 @@ class MailSpamFilterController extends Controller
     {
         $user = $request->user();
 
-        $mailDomainsQuery = MailDomain::query()->orderBy('domain');
-
-        if (! $user->isAdmin()) {
-            $mailDomainsQuery->where('user_id', $user->id);
-        }
-
-        $mailDomains = $mailDomainsQuery->get();
+        $mailDomains = MailDomain::query()
+            ->visibleTo($user)
+            ->orderBy('domain')
+            ->get();
 
         $domainFilter = strtolower(trim((string) $request->query('domain', '')));
         /** @var MailDomain|null $selectedDomainModel */
@@ -60,7 +57,7 @@ class MailSpamFilterController extends Controller
             'filter_active' => $moduleRegistry->isActive('mail_filter'),
             'clamav_active' => $moduleRegistry->isActive('clamav'),
             'mail_core_active' => $moduleRegistry->isActive('mail_core'),
-            'can_manage_modules' => $user->isAdmin(),
+            'can_manage_modules' => Gate::allows('manage-modules'),
             'domains' => $domains,
             'selected_domain' => $selectedDomain,
         ]);

@@ -60,6 +60,12 @@ class CreateDomainAction
             ? Domain::find($data['parent_domain_id'])
             : $this->findClosestParentDomain($user->id, $domainName);
 
+        if ($parentDomain !== null && ! $parentDomain->isOwnedBy($user)) {
+            throw ValidationException::withMessages([
+                'parent_domain_id' => 'Selected parent domain does not belong to the target owner.',
+            ]);
+        }
+
         // Base directory is /home/<username>/<domain>/public_html
         $baseDocRoot = "/home/{$user->username}/{$domainName}/public_html";
         $docRoot = ! empty($publicSubpath) ? "{$baseDocRoot}/{$publicSubpath}" : $baseDocRoot;

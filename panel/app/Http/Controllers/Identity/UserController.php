@@ -214,8 +214,8 @@ class UserController extends Controller
      */
     public function impersonate(Request $request, User $user)
     {
-        if ($user->isAdmin()) {
-            return back()->with('error', 'Cannot impersonate another administrator.');
+        if ($request->user()->cannot('impersonate', $user)) {
+            return back()->with('error', 'Cannot impersonate this user account.');
         }
 
         $adminId = Auth::id();

@@ -10,6 +10,11 @@ use App\Domains\SourceControl\Models\GitProvider;
 
 class GitProviderPolicy extends OwnedResourcePolicy
 {
+    public function viewAny(User $user): bool
+    {
+        return true;
+    }
+
     public function create(User $user): bool
     {
         $max = (int) config('litecontrol.max_git_providers_per_user', 10);

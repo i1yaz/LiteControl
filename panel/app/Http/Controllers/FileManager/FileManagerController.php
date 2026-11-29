@@ -52,7 +52,7 @@ class FileManagerController extends Controller
             return null;
         }
 
-        if ($user && ($user->isAdmin() || (int) $targetDomain->user_id === (int) $user->id)) {
+        if ($user && $user->can('view', $targetDomain)) {
             return $targetDomain;
         }
 
@@ -88,11 +88,11 @@ class FileManagerController extends Controller
             }
         }
 
-        $domainsQuery = Domain::query()->select('id', 'domain', 'user_id', 'document_root', 'public_path');
-        if (! $user->isAdmin()) {
-            $domainsQuery->where('user_id', $user->id);
-        }
-        $availableDomains = $domainsQuery->orderBy('domain')->get();
+        $availableDomains = Domain::query()
+            ->select('id', 'domain', 'user_id', 'document_root', 'public_path')
+            ->visibleTo($user)
+            ->orderBy('domain')
+            ->get();
 
         return Inertia::render('FileManager/Index', [
             'baseDir' => '/home/'.($targetDomain ? $targetDomain->user->username : $user->username),

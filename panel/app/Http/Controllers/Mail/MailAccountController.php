@@ -44,11 +44,10 @@ class MailAccountController extends Controller
         $user = $request->user();
         $user->loadMissing('package');
 
-        $mailDomainsQuery = MailDomain::query()->orderBy('domain');
-        if (! $user->isAdmin()) {
-            $mailDomainsQuery->where('user_id', $user->id);
-        }
-        $mailDomains = $mailDomainsQuery->get();
+        $mailDomains = MailDomain::query()
+            ->visibleTo($user)
+            ->orderBy('domain')
+            ->get();
 
         $domainFilter = trim((string) $request->query('domain', ''));
         /** @var MailDomain|null $selectedDomainModel */
@@ -97,12 +96,8 @@ class MailAccountController extends Controller
             'active' => (bool) $selectedDomainModel->active,
         ] : null;
 
-        $userDomainIds = MailDomain::query()
-            ->where('user_id', $user->id)
-            ->pluck('id');
-
         $usedAccounts = MailAccount::query()
-            ->whereIn('mail_domain_id', $user->isAdmin() ? $mailDomains->pluck('id') : $userDomainIds)
+            ->whereIn('mail_domain_id', $mailDomains->pluck('id'))
             ->count();
 
         $package = $user->package;
@@ -118,7 +113,7 @@ class MailAccountController extends Controller
 
         if ($selectedDomainModel !== null) {
             $pendingPurgesQuery->where('domain', $selectedDomainModel->domain);
-        } elseif (! $user->isAdmin()) {
+        } elseif (! Gate::allows('manage-mail-server')) {
             $pendingPurgesQuery->whereIn('domain', $mailDomains->pluck('domain'));
         }
 

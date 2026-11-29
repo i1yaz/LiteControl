@@ -10,6 +10,7 @@ use App\Domains\Backup\Models\Backup;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\Shared\ValueObjects\SystemPath;
+use Illuminate\Auth\Access\AuthorizationException;
 
 class RestoreBackupAction
 {
@@ -18,22 +19,29 @@ class RestoreBackupAction
         protected ?AuditLoggerInterface $auditLogger = null
     ) {}
 
-    public function handle(SystemPath $SystemPath, User $actor, ?string $ipAddress = null): array
+    public function handle(Backup $backup, User $actor, ?string $ipAddress = null): array
     {
-        $backup = Backup::where('path', $SystemPath->fullPath)->first();
-        $backup?->update(['status' => 'pending']);
+        if (! $actor->isAdmin() && ! $backup->isOwnedBy($actor)) {
+            throw new AuthorizationException('You are not authorized to restore this backup.');
+        }
+
+        $systemPath = new SystemPath($backup->path);
+        $backup->update(['status' => 'pending']);
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
             'user_id' => $actor->id,
             'action' => 'backup.restore',
-            'command' => "lc-cli backup restore {$SystemPath->fullPath}",
+            'command' => "lc-cli backup restore {$systemPath->fullPath}",
             'status' => 'success',
             'ip_address' => $ipAddress,
-            'details' => ['path' => $SystemPath->fullPath],
+            'details' => [
+                'backup_id' => $backup->id,
+                'path' => $systemPath->fullPath,
+            ],
         ]);
 
-        RestoreBackupJob::dispatch($SystemPath, $backup);
+        RestoreBackupJob::dispatch($systemPath, $backup);
 
-        return ['status' => 'queued', 'path' => $SystemPath->fullPath];
+        return ['status' => 'queued', 'path' => $systemPath->fullPath];
     }
 }

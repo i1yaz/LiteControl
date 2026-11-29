@@ -9,6 +9,7 @@ use App\Domains\Database\ValueObjects\DatabaseName;
 use App\Domains\Database\ValueObjects\DatabaseUsername;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 class CreateDatabaseUserAction
@@ -29,20 +30,28 @@ class CreateDatabaseUserAction
         ?int $databaseId = null,
         ?string $ipAddress = null
     ): DatabaseUser {
+        $database = null;
+        if ($databaseId !== null) {
+            $database = Database::findOrFail($databaseId);
+            if (! $database->isOwnedBy($targetUser)) {
+                throw new AuthorizationException('Selected database does not belong to the target owner.');
+            }
+        }
+
         $this->databaseDriver->createUser($username, $password);
 
-        if ($databaseId) {
-            $database = Database::findOrFail($databaseId);
+        if ($database !== null) {
             $this->databaseDriver->grantUser($username, DatabaseName::fromString($database->db_name));
         }
 
         return DB::transaction(function () use ($username, $targetUser, $actor, $databaseId, $ipAddress) {
-            $dbUser = DatabaseUser::create([
-                'user_id' => $targetUser->id,
+            $dbUser = new DatabaseUser([
                 'database_id' => $databaseId,
                 'db_username' => $username->value,
                 'host' => 'localhost',
             ]);
+            $dbUser->user_id = $targetUser->id;
+            $dbUser->save();
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

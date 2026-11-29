@@ -15,6 +15,7 @@ use App\Http\Requests\WebServer\UpdateFtpUserRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -31,15 +32,11 @@ class FtpController extends Controller
     {
         $user = Auth::user();
 
-        $domainsQuery = Domain::query()
+        $domains = Domain::query()
             ->select(['id', 'domain', 'user_id'])
-            ->orderBy('domain');
-
-        if (! $user->isAdmin()) {
-            $domainsQuery->where('user_id', $user->id);
-        }
-
-        $domains = $domainsQuery->get();
+            ->visibleTo($user)
+            ->orderBy('domain')
+            ->get();
         $allowedDomainIds = $domains->pluck('id')->all();
 
         $domainFilter = $request->filled('domain_id') ? (int) $request->input('domain_id') : null;
@@ -126,13 +123,10 @@ class FtpController extends Controller
 
     public function destroy(Request $request, FtpAccount $ftpUser): RedirectResponse
     {
-        $user = $request->user();
-        if (! $user->isAdmin() && $ftpUser->domain->user_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        Gate::authorize('delete', $ftpUser);
 
         $username = $ftpUser->username;
-        $this->deleteFtpAccount->handle($ftpUser, $user);
+        $this->deleteFtpAccount->handle($ftpUser, $request->user());
 
         return back()->with('success', "FTP account '{$username}' deleted.");
     }

@@ -37,15 +37,11 @@ class MailDomainController extends Controller
         $user = $request->user();
         $webmailActive = $moduleRegistry->isActive('mail_webmail');
 
-        $mailDomainsQuery = MailDomain::query()
+        $mailDomains = MailDomain::query()
+            ->visibleTo($user)
             ->withCount('accounts')
-            ->orderBy('domain');
-
-        if (! $user->isAdmin()) {
-            $mailDomainsQuery->where('user_id', $user->id);
-        }
-
-        $mailDomains = $mailDomainsQuery->get();
+            ->orderBy('domain')
+            ->get();
 
         $domains = $mailDomains->map(function (MailDomain $mailDomain) use ($webmailActive, $webmailDriver): array {
             $webmailUrl = null;
@@ -89,9 +85,11 @@ class MailDomainController extends Controller
             ->where('entity_type', 'domain')
             ->orderByDesc('created_at');
 
-        if (! $user->isAdmin()) {
+        $canManageMailServer = Gate::allows('manage-mail-server');
+
+        if (! $canManageMailServer) {
             $userDomainNames = WebDomain::query()
-                ->where('user_id', $user->id)
+                ->visibleTo($user)
                 ->pluck('domain')
                 ->merge($mailDomains->pluck('domain'))
                 ->unique()
@@ -119,8 +117,8 @@ class MailDomainController extends Controller
             'domains' => $domains,
             'available_web_domains' => $availableWebDomains,
             'pending_purges' => $pendingPurges,
-            'can_admin_override' => $user->isAdmin(),
-            'server_mail_hostname' => $user->isAdmin() ? CliMailServerAdapter::resolveServerMailHostname() : null,
+            'can_admin_override' => $canManageMailServer,
+            'server_mail_hostname' => $canManageMailServer ? CliMailServerAdapter::resolveServerMailHostname() : null,
             'mail_core_active' => $moduleRegistry->isActive('mail_core'),
         ]);
     }
@@ -128,6 +126,7 @@ class MailDomainController extends Controller
     public function store(EnableMailDomainRequest $request, EnableMailDomainAction $action): RedirectResponse
     {
         $validated = $request->validated();
+        $context = $request->tenantContext('owner_user_id');
 
         try {
             $domain = new DomainName((string) $validated['domain']);
@@ -139,8 +138,8 @@ class MailDomainController extends Controller
         $mailSubdomain = $hasMailSubdomain ? (string) ($validated['mail_subdomain'] ?? '') : 'mail';
 
         $action->execute(
-            actor: $request->user(),
-            owner: $request->user(),
+            actor: $context->actor,
+            owner: $context->owner,
             domain: $domain,
             adminOverride: (bool) ($validated['admin_override'] ?? false),
             defaultQuotaMb: (int) ($validated['default_quota_mb'] ?? 1024),
