@@ -22,12 +22,17 @@ class SuspendUserAction
 
     /**
      * Suspend a hosting user and dispatch UserSuspended.
+     * Suspending a Reseller suspends only the Reseller by default ($cascadeToChildren = false).
      *
      * @throws InvalidArgumentException
      * @throws LcCliException
      */
-    public function handle(User $user, ?User $actor = null, ?string $ipAddress = null): User
-    {
+    public function handle(
+        User $user,
+        ?User $actor = null,
+        ?string $ipAddress = null,
+        bool $cascadeToChildren = false,
+    ): User {
         if ($user->isAdmin()) {
             throw new InvalidArgumentException('Administrator accounts cannot be suspended.');
         }
@@ -35,7 +40,7 @@ class SuspendUserAction
         $username = new LinuxUsername($user->username);
         $this->userDriver->suspendUser($username);
 
-        DB::transaction(function () use ($user, $actor, $ipAddress) {
+        DB::transaction(function () use ($user, $actor, $ipAddress, $cascadeToChildren): void {
             $user->update(['status' => 'suspended']);
 
             if ($actor) {
@@ -45,12 +50,22 @@ class SuspendUserAction
                     'command' => "lc-cli user suspend {$user->username}",
                     'status' => 'success',
                     'ip_address' => $ipAddress,
-                    'details' => ['username' => $user->username],
+                    'details' => [
+                        'username' => $user->username,
+                        'cascade_to_children' => $cascadeToChildren,
+                    ],
                 ]);
             }
         });
 
         UserSuspended::dispatch($user->id, $user->username);
+
+        if ($cascadeToChildren && $user->isReseller()) {
+            $children = $user->childUsers()->where('status', 'active')->get();
+            foreach ($children as $child) {
+                $this->handle($child, $actor, $ipAddress, false);
+            }
+        }
 
         return $user;
     }

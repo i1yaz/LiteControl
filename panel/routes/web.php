@@ -14,6 +14,7 @@ use App\Http\Controllers\Dns\PdnsZoneModeController;
 use App\Http\Controllers\FileManager\FileManagerController;
 use App\Http\Controllers\HostingPlans\PackageController;
 use App\Http\Controllers\Identity\AuthController;
+use App\Http\Controllers\Identity\ResellerController;
 use App\Http\Controllers\Identity\UserController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\Mail\MailAccountController;
@@ -90,22 +91,22 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Domain Zero-Downtime Deployment
     Route::get('/domains/{domain}/deploy', [DomainDeploymentController::class, 'show'])->middleware(['can:view,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.show');
-    Route::put('/domains/{domain}/deploy/config', [DomainDeploymentController::class, 'updateConfig'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.config');
-    Route::put('/domains/{domain}/deploy/source-control', [DomainDeploymentController::class, 'bindSourceControl'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.source-control.bind');
-    Route::post('/domains/{domain}/deploy/source-mode', [DomainDeploymentController::class, 'switchSourceMode'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.source-mode.switch');
-    Route::post('/domains/{domain}/deploy/key', [DomainDeploymentController::class, 'generateDeployKey'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.key');
-    Route::post('/domains/{domain}/deploy/run', [DomainDeploymentController::class, 'deploy'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.run');
-    Route::post('/domains/{domain}/deploy/cancel/{deployment}', [DomainDeploymentController::class, 'cancel'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->scopeBindings()->name('domains.deploy.cancel');
-    Route::post('/domains/{domain}/deploy/rollback/{deployment}', [DomainDeploymentController::class, 'rollback'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->scopeBindings()->name('domains.deploy.rollback');
+    Route::put('/domains/{domain}/deploy/config', [DomainDeploymentController::class, 'updateConfig'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.config');
+    Route::put('/domains/{domain}/deploy/source-control', [DomainDeploymentController::class, 'bindSourceControl'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.source-control.bind');
+    Route::post('/domains/{domain}/deploy/source-mode', [DomainDeploymentController::class, 'switchSourceMode'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.source-mode.switch');
+    Route::post('/domains/{domain}/deploy/key', [DomainDeploymentController::class, 'generateDeployKey'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.key');
+    Route::post('/domains/{domain}/deploy/run', [DomainDeploymentController::class, 'deploy'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.run');
+    Route::post('/domains/{domain}/deploy/cancel/{deployment}', [DomainDeploymentController::class, 'cancel'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->scopeBindings()->name('domains.deploy.cancel');
+    Route::post('/domains/{domain}/deploy/rollback/{deployment}', [DomainDeploymentController::class, 'rollback'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->scopeBindings()->name('domains.deploy.rollback');
     Route::get('/domains/{domain}/deploy/logs/{deployment}', [DomainDeploymentController::class, 'log'])->middleware(['can:view,domain', 'feature:atomic_deployment,domain'])->scopeBindings()->name('domains.deploy.log');
     Route::get('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'show'])->middleware(['can:view,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.env.show');
-    Route::put('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'update'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.env.update');
+    Route::put('/domains/{domain}/deploy/env', [DomainDeploymentEnvController::class, 'update'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.env.update');
     Route::get('/domains/{domain}/deploy/pipeline', [DomainDeploymentHookController::class, 'pipeline'])->middleware(['can:view,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.pipeline.show');
-    Route::put('/domains/{domain}/deploy/pipeline/install-script', [DomainDeploymentHookController::class, 'updateInstallScript'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.pipeline.install-script');
-    Route::post('/domains/{domain}/deploy/hooks', [DomainDeploymentHookController::class, 'store'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.store');
-    Route::put('/domains/{domain}/deploy/hooks/reorder', [DomainDeploymentHookController::class, 'reorder'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.reorder');
-    Route::put('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'update'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.update');
-    Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->middleware(['can:update,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.destroy');
+    Route::put('/domains/{domain}/deploy/pipeline/install-script', [DomainDeploymentHookController::class, 'updateInstallScript'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.pipeline.install-script');
+    Route::post('/domains/{domain}/deploy/hooks', [DomainDeploymentHookController::class, 'store'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.store');
+    Route::put('/domains/{domain}/deploy/hooks/reorder', [DomainDeploymentHookController::class, 'reorder'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.reorder');
+    Route::put('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'update'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.update');
+    Route::delete('/domains/{domain}/deploy/hooks/{hook}', [DomainDeploymentHookController::class, 'destroy'])->middleware(['can:deploy,domain', 'feature:atomic_deployment,domain'])->name('domains.deploy.hooks.destroy');
 
     // PHP Management
     Route::get('/php/ini', [PhpController::class, 'ini'])->middleware('feature:php_settings')->name('php.ini');
@@ -220,24 +221,31 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->middleware(['can:view,gitProvider', 'feature:atomic_deployment,gitProvider'])
         ->name('source-control.providers.health');
 
+    // Users Management (Admin + Resellers via UserPolicy & AclGate)
+    Route::get('/users', [UserController::class, 'index'])->middleware('can:viewAny,App\Domains\Identity\Models\User')->name('users.index');
+    Route::get('/users/create', [UserController::class, 'create'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.create');
+    Route::post('/users', [UserController::class, 'store'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.store');
+    Route::put('/users/{user}', [UserController::class, 'update'])->middleware('can:update,user')->name('users.update');
+    Route::patch('/users/{user}/php-cli-version', [UserController::class, 'updatePhpCliVersion'])->middleware('can:update,user')->name('users.php-cli-version');
+    Route::post('/users/{user}/suspend', [UserController::class, 'suspend'])->middleware('can:suspend,user')->name('users.suspend');
+    Route::post('/users/{user}/unsuspend', [UserController::class, 'unsuspend'])->middleware('can:suspend,user')->name('users.unsuspend');
+    Route::delete('/users/{user}', [UserController::class, 'destroy'])->middleware('can:delete,user')->name('users.destroy');
+    Route::post('/users/{user}/impersonate', [UserController::class, 'impersonate'])->middleware('can:impersonate,user')->name('users.impersonate');
+
+    // Packages Management (Admin + Resellers via PackagePolicy & AclGate)
+    Route::get('/packages', [PackageController::class, 'index'])->middleware('can:viewAny,App\Domains\HostingPlans\Models\Package')->name('packages.index');
+    Route::post('/packages', [PackageController::class, 'store'])->middleware('can:create,App\Domains\HostingPlans\Models\Package')->name('packages.store');
+    Route::put('/packages/{package}', [PackageController::class, 'update'])->middleware('can:update,package')->name('packages.update');
+    Route::delete('/packages/{package}', [PackageController::class, 'destroy'])->middleware('can:delete,package')->name('packages.destroy');
+
     // Admin Only Routes
     Route::middleware('admin')->group(function () {
-        // Users Management
-        Route::get('/users', [UserController::class, 'index'])->middleware('can:viewAny,App\Domains\Identity\Models\User')->name('users.index');
-        Route::get('/users/create', [UserController::class, 'create'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.create');
-        Route::post('/users', [UserController::class, 'store'])->middleware('can:create,App\Domains\Identity\Models\User')->name('users.store');
-        Route::put('/users/{user}', [UserController::class, 'update'])->middleware('can:update,user')->name('users.update');
-        Route::patch('/users/{user}/php-cli-version', [UserController::class, 'updatePhpCliVersion'])->middleware('can:update,user')->name('users.php-cli-version');
-        Route::post('/users/{user}/suspend', [UserController::class, 'suspend'])->middleware('can:update,user')->name('users.suspend');
-        Route::post('/users/{user}/unsuspend', [UserController::class, 'unsuspend'])->middleware('can:update,user')->name('users.unsuspend');
-        Route::delete('/users/{user}', [UserController::class, 'destroy'])->middleware('can:delete,user')->name('users.destroy');
-        Route::post('/users/{user}/impersonate', [UserController::class, 'impersonate'])->middleware('can:impersonate,user')->name('users.impersonate');
-
-        // Packages Management
-        Route::get('/packages', [PackageController::class, 'index'])->middleware('can:viewAny,App\Domains\HostingPlans\Models\Package')->name('packages.index');
-        Route::post('/packages', [PackageController::class, 'store'])->middleware('can:create,App\Domains\HostingPlans\Models\Package')->name('packages.store');
-        Route::put('/packages/{package}', [PackageController::class, 'update'])->middleware('can:update,package')->name('packages.update');
-        Route::delete('/packages/{package}', [PackageController::class, 'destroy'])->middleware('can:delete,package')->name('packages.destroy');
+        // Reseller Tier & ACL Management (Admin Only)
+        Route::get('/resellers', [ResellerController::class, 'index'])->name('resellers.index');
+        Route::put('/resellers/{user}', [ResellerController::class, 'upsert'])->name('resellers.upsert');
+        Route::post('/resellers/{reseller}/reassign', [ResellerController::class, 'reassign'])->name('resellers.reassign');
+        Route::post('/resellers/acl-profiles', [ResellerController::class, 'storeAclProfile'])->name('resellers.acl-profiles.store');
+        Route::put('/resellers/acl-profiles/{profile}', [ResellerController::class, 'updateAclProfile'])->name('resellers.acl-profiles.update');
 
         // Admin PHP Actions
         Route::post('/php/ini', [PhpController::class, 'updateIni'])->name('php.ini.update');

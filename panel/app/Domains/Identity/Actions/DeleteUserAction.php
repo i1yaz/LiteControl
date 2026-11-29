@@ -32,6 +32,14 @@ class DeleteUserAction
             throw new InvalidArgumentException('Cannot delete active administrator account.');
         }
 
+        if ($user->isReseller() && $user->childUsers()->exists()) {
+            throw new InvalidArgumentException("Cannot delete reseller '{$user->username}' while they still have assigned child users. Reassign child users first.");
+        }
+
+        if ($user->isReseller() && $user->packages()->exists()) {
+            throw new InvalidArgumentException("Cannot delete reseller '{$user->username}' while they still own custom hosting packages.");
+        }
+
         $userId = $user->id;
         $username = new LinuxUsername($user->username);
 

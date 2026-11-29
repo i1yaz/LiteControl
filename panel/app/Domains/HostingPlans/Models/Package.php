@@ -7,8 +7,10 @@ namespace App\Domains\HostingPlans\Models;
 use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\Identity\Models\User;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Package extends Model
@@ -52,6 +54,51 @@ class Package extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function reseller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reseller_id');
+    }
+
+    public function isGlobal(): bool
+    {
+        return $this->reseller_id === null;
+    }
+
+    public function isOwnedByReseller(User $user): bool
+    {
+        return $this->reseller_id !== null && (int) $this->reseller_id === (int) $user->getKey();
+    }
+
+    /**
+     * Scope packages visible to the given actor:
+     * - Admin: all packages.
+     * - Reseller: global packages (reseller_id IS NULL) plus their own reseller-scoped packages.
+     * - Regular user: global packages or their own assigned package.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeVisibleTo(Builder $query, User $actor): Builder
+    {
+        if ($actor->isAdmin()) {
+            return $query;
+        }
+
+        if ($actor->isReseller()) {
+            return $query->where(function (Builder $q) use ($actor): void {
+                $q->whereNull($q->qualifyColumn('reseller_id'))
+                    ->orWhere($q->qualifyColumn('reseller_id'), $actor->getKey());
+            });
+        }
+
+        return $query->where(function (Builder $q) use ($actor): void {
+            $q->whereNull($q->qualifyColumn('reseller_id'));
+            if ($actor->package_id !== null) {
+                $q->orWhere($q->qualifyColumn('id'), $actor->package_id);
+            }
+        });
     }
 
     /**

@@ -79,7 +79,7 @@ it('ensures every TenantOwned model has an OwnedResourcePolicy and excludes user
     }
 });
 
-it('forbids direct isAdmin() calls in all HTTP controllers', function (): void {
+it('forbids direct isAdmin() and isReseller() calls in all HTTP controllers', function (): void {
     $controllersDir = app_path('Http/Controllers');
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($controllersDir));
     $violations = [];
@@ -92,10 +92,10 @@ it('forbids direct isAdmin() calls in all HTTP controllers', function (): void {
         $relativePath = str_replace('\\', '/', substr($file->getPathname(), strlen($controllersDir) + 1));
 
         $contents = file_get_contents($file->getPathname());
-        if ($contents !== false && preg_match('/->isAdmin\s*\(/', $contents) === 1) {
+        if ($contents !== false && preg_match('/->(isAdmin|isReseller)\s*\(/', $contents) === 1) {
             $violations[] = $relativePath;
         }
     }
 
-    expect($violations)->toBe([], 'Unexpected direct isAdmin() calls found in controllers: '.implode(', ', $violations));
+    expect($violations)->toBe([], 'Unexpected direct isAdmin()/isReseller() calls found in controllers: '.implode(', ', $violations));
 });

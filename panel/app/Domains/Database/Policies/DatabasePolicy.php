@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Database\Policies;
 
 use App\Domains\Database\Models\Database;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Policies\OwnedResourcePolicy;
 
@@ -27,11 +28,11 @@ class DatabasePolicy extends OwnedResourcePolicy
 
     public function update(User $user, Database $database): bool
     {
-        return $this->owns($user, $database);
+        return $this->allowsChildAction($user, $database, ResellerPermission::DatabasesManage);
     }
 
     public function delete(User $user, Database $database): bool
     {
-        return $this->owns($user, $database);
+        return $this->allowsChildAction($user, $database, ResellerPermission::DatabasesManage);
     }
 }

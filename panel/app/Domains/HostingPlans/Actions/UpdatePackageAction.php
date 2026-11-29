@@ -9,12 +9,16 @@ use App\Domains\HostingPlans\Jobs\SyncUserPackageCapabilitiesJob;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\HostingPlans\ValueObjects\PackageName;
 use App\Domains\HostingPlans\ValueObjects\ResourceQuotas;
+use App\Domains\Identity\Acl\ResellerPoolGate;
+use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use Illuminate\Validation\ValidationException;
 
 class UpdatePackageAction
 {
     public function __construct(
-        protected ?AuditLoggerInterface $auditLogger = null
+        protected ?AuditLoggerInterface $auditLogger = null,
+        protected ?ResellerPoolGate $poolGate = null,
     ) {}
 
     /**
@@ -27,12 +31,45 @@ class UpdatePackageAction
         ?int $actorId,
         ?string $ipAddress,
         ?array $features = null,
+        ?User $actor = null,
     ): Package {
-        $previousFeatures = $package->resolvedFeatures();
+        $resolvedActor = $actor ?? ($actorId !== null ? User::query()->find($actorId) : null);
 
+        // Enforce scoped name uniqueness within package's reseller_id scope.
+        $nameExistsQuery = Package::query()
+            ->where('name', $name->value)
+            ->whereKeyNot($package->id);
+        if ($package->reseller_id === null) {
+            $nameExistsQuery->whereNull('reseller_id');
+        } else {
+            $nameExistsQuery->where('reseller_id', $package->reseller_id);
+        }
+
+        if ($nameExistsQuery->exists()) {
+            throw ValidationException::withMessages([
+                'name' => "A hosting package named '{$name->value}' already exists in this scope.",
+            ]);
+        }
+
+        $previousFeatures = $package->resolvedFeatures();
         $attributes = array_merge(['name' => $name->value], $quotas->toArray());
+
         if ($features !== null) {
-            $attributes['features'] = PanelFeature::normalize($features, $previousFeatures);
+            $normalizedFeatures = PanelFeature::normalize($features, $previousFeatures);
+            $attributes['features'] = $normalizedFeatures;
+        } else {
+            $normalizedFeatures = $previousFeatures;
+        }
+
+        if ($resolvedActor instanceof User && $resolvedActor->isReseller()) {
+            $poolGate = $this->poolGate ?? app(ResellerPoolGate::class);
+            $poolGate->assertPackageFeaturesAllowed($resolvedActor, $normalizedFeatures);
+            $poolGate->assertPackageQuotaUpdateAllowed(
+                reseller: $resolvedActor,
+                package: $package,
+                newDiskQuotaMb: $quotas->diskQuotaMb,
+                newBandwidthMb: $quotas->bandwidthMb,
+            );
         }
 
         $package->update($attributes);
@@ -56,7 +93,7 @@ class UpdatePackageAction
         }
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
-            'user_id' => $actorId,
+            'user_id' => $actorId ?? $resolvedActor?->id,
             'action' => 'package.update',
             'command' => "package update {$package->name}",
             'status' => 'success',

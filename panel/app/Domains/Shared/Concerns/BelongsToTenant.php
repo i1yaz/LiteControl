@@ -31,6 +31,10 @@ trait BelongsToTenant
      * Scope a query to records visible to the given actor.
      * Always uses explicit local scopes — NEVER Eloquent Global Scopes.
      *
+     * - Admin: all records.
+     * - Reseller: own records + records owned by assigned child users (users.reseller_id = actor->id).
+     * - Regular User: strictly own records.
+     *
      * @param  Builder<static>  $query
      * @return Builder<static>
      */
@@ -40,6 +44,18 @@ trait BelongsToTenant
             return $query;
         }
 
-        return $query->where($query->qualifyColumn('user_id'), $actor->getKey());
+        $column = $query->qualifyColumn('user_id');
+
+        if ($actor->isReseller()) {
+            return $query->where(function (Builder $q) use ($column, $actor): void {
+                $q->where($column, $actor->getKey())
+                    ->orWhereIn(
+                        $column,
+                        User::query()->select('id')->where('reseller_id', $actor->getKey()),
+                    );
+            });
+        }
+
+        return $query->where($column, $actor->getKey());
     }
 }

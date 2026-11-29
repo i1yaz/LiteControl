@@ -164,7 +164,7 @@ class UserAndPackageTest extends TestCase
         $admin = User::where('role', 'admin')->first();
 
         $response = $this->actingAs($admin)->post("/users/{$admin->id}/suspend");
-        $response->assertSessionHas('error');
+        $response->assertForbidden();
         $this->assertEquals('active', $admin->fresh()->status);
     }
 

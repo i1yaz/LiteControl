@@ -57,6 +57,7 @@ class DatabaseSeeder extends Seeder
 
         $this->call([
             DnsZoneTemplateSeeder::class,
+            ResellerAclProfileSeeder::class,
         ]);
     }
 }

@@ -4,41 +4,125 @@ declare(strict_types=1);
 
 namespace App\Domains\Identity\Policies;
 
+use App\Domains\Identity\Acl\AclGate;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
+use App\Domains\Identity\Enums\UserRole;
 use App\Domains\Identity\Models\User;
 
 class UserPolicy
 {
     public function viewAny(User $actor): bool
     {
-        return $actor->isAdmin();
+        if ($actor->isAdmin()) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return app(AclGate::class)->allows($actor, ResellerPermission::UsersView);
+        }
+
+        return false;
     }
 
     public function view(User $actor, User $target): bool
     {
-        return $actor->isAdmin() || $actor->id === $target->id;
+        if ($actor->isAdmin() || (int) $actor->id === (int) $target->id) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return $this->isManagedChild($actor, $target)
+                && app(AclGate::class)->allows($actor, ResellerPermission::UsersView);
+        }
+
+        return false;
     }
 
     public function create(User $actor): bool
     {
-        return $actor->isAdmin();
+        if ($actor->isAdmin()) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return app(AclGate::class)->allows($actor, ResellerPermission::UsersCreate);
+        }
+
+        return false;
     }
 
     public function update(User $actor, User $target): bool
     {
-        return $actor->isAdmin() || $actor->id === $target->id;
+        if ($actor->isAdmin() || (int) $actor->id === (int) $target->id) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return $this->isManagedChild($actor, $target)
+                && app(AclGate::class)->allows($actor, ResellerPermission::UsersUpdate);
+        }
+
+        return false;
+    }
+
+    public function suspend(User $actor, User $target): bool
+    {
+        if ((int) $actor->id === (int) $target->id || $target->isAdmin()) {
+            return false;
+        }
+
+        if ($actor->isAdmin()) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return $this->isManagedChild($actor, $target)
+                && app(AclGate::class)->allows($actor, ResellerPermission::UsersSuspend);
+        }
+
+        return false;
     }
 
     public function delete(User $actor, User $target): bool
     {
-        if ($actor->id === $target->id) {
+        if ((int) $actor->id === (int) $target->id || $target->isAdmin()) {
             return false;
         }
 
-        return $actor->isAdmin();
+        if ($actor->isAdmin()) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return $this->isManagedChild($actor, $target)
+                && app(AclGate::class)->allows($actor, ResellerPermission::UsersDelete);
+        }
+
+        return false;
     }
 
     public function impersonate(User $actor, User $target): bool
     {
-        return $actor->isAdmin() && ! $target->isAdmin() && $target->isActive();
+        if ((int) $actor->id === (int) $target->id || $target->isAdmin() || ! $target->isActive()) {
+            return false;
+        }
+
+        if ($actor->isAdmin()) {
+            return true;
+        }
+
+        if ($actor->isReseller()) {
+            return $this->isManagedChild($actor, $target)
+                && app(AclGate::class)->allows($actor, ResellerPermission::UsersImpersonate);
+        }
+
+        return false;
+    }
+
+    private function isManagedChild(User $reseller, User $target): bool
+    {
+        return $target->role === UserRole::User
+            && $target->reseller_id !== null
+            && (int) $target->reseller_id === (int) $reseller->id;
     }
 }

@@ -6,6 +6,7 @@ namespace App\Http\Controllers\SourceControl;
 
 use App\Domains\SourceControl\Actions\CheckGitProviderHealthAction;
 use App\Domains\SourceControl\Actions\CompleteGitHubAppInstallationAction;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\SourceControl\Actions\CompleteGitHubAppManifestAction;
 use App\Domains\SourceControl\Actions\InitiateGitHubAppManifestAction;
 use App\Domains\SourceControl\Actions\RepairGitProviderWebhookAction;
@@ -30,7 +31,7 @@ class GitHubAppController extends Controller
         InitiateGitHubAppManifestAction $action,
     ): JsonResponse {
         $validated = $request->validated();
-        $context = $request->tenantContext('owner_user_id');
+        $context = $request->tenantContext('owner_user_id', ResellerPermission::DomainsDeploy);
 
         $result = $action->handle(
             user: $context->actor,

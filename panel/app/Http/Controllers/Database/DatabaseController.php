@@ -13,6 +13,7 @@ use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\Database\ValueObjects\DatabaseName;
 use App\Domains\Database\ValueObjects\DatabaseUsername;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\WebServer\Models\Domain;
 use App\Exceptions\System\LcCliException;
@@ -74,7 +75,7 @@ class DatabaseController extends Controller
             'dbUsers' => $dbUsers,
             'liveDbMap' => $liveDbMap,
             'domains' => $domains,
-            'users' => $user->can('viewAny', User::class) ? User::where('role', 'user')->get(['id', 'username', 'name']) : [],
+            'users' => $user->can('viewAny', User::class) ? User::visibleTo($user)->where('role', 'user')->get(['id', 'username', 'name']) : [],
         ]);
     }
 
@@ -84,7 +85,7 @@ class DatabaseController extends Controller
     public function store(StoreDatabaseRequest $request, CreateDatabaseAction $createDatabaseAction)
     {
         $validated = $request->validated();
-        $context = $request->tenantContext('user_id');
+        $context = $request->tenantContext('user_id', ResellerPermission::DatabasesManage);
         $targetUser = $context->owner->loadMissing('package');
 
         // Standardize db name with username prefix if not already prefixed
@@ -138,7 +139,7 @@ class DatabaseController extends Controller
     public function storeUser(StoreDatabaseUserRequest $request, CreateDatabaseUserAction $createDatabaseUserAction)
     {
         $validated = $request->validated();
-        $context = $request->tenantContext('user_id');
+        $context = $request->tenantContext('user_id', ResellerPermission::DatabasesManage);
         $targetUser = $context->owner;
 
         $prefix = $targetUser->username.'_';

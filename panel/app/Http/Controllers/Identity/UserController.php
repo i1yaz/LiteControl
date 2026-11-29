@@ -12,6 +12,7 @@ use App\Domains\Identity\Actions\UpdateUserAction;
 use App\Domains\Identity\Contracts\UserDriverInterface;
 use App\Domains\Identity\Exceptions\PhpCliUpdateFailedException;
 use App\Domains\Identity\Models\User;
+use App\Domains\Identity\Services\ImpersonationService;
 use App\Domains\Identity\ValueObjects\PhpCliVersion;
 use App\Domains\PhpRuntime\Queries\InstalledPhpVersionsQuery;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
@@ -35,11 +36,13 @@ class UserController extends Controller
      */
     public function index(Request $request, InstalledPhpVersionsQuery $installedPhpVersions): Response
     {
+        $actor = $request->user();
         $search = $request->input('search');
 
-        $usersQuery = User::with(['package'])
+        $usersQuery = User::with(['package', 'reseller:id,username'])
             ->withCount(['domains', 'databases'])
-            ->where('role', 'user');
+            ->where('role', 'user')
+            ->visibleTo($actor);
 
         if ($search) {
             $usersQuery->where(function ($q) use ($search) {
@@ -68,7 +71,7 @@ class UserController extends Controller
             'filters' => [
                 'search' => $search,
             ],
-            'packages' => Package::all(['id', 'name', 'disk_quota_mb']),
+            'packages' => Package::visibleTo($actor)->get(['id', 'name', 'disk_quota_mb', 'reseller_id']),
             'installedPhpVersions' => $installedPhpVersions->getInstalledVersionStrings(),
         ]);
     }
@@ -76,10 +79,10 @@ class UserController extends Controller
     /**
      * Show form to create a new user.
      */
-    public function create(): Response
+    public function create(Request $request): Response
     {
         return Inertia::render('Identity/Users/Create', [
-            'packages' => Package::all(),
+            'packages' => Package::visibleTo($request->user())->get(),
         ]);
     }
 
@@ -168,7 +171,12 @@ class UserController extends Controller
     public function suspend(Request $request, User $user, SuspendUserAction $suspendUser)
     {
         try {
-            $suspendUser->handle($user, Auth::user(), $request->ip());
+            $suspendUser->handle(
+                user: $user,
+                actor: Auth::user(),
+                ipAddress: $request->ip(),
+                cascadeToChildren: $request->boolean('cascade_to_children', false),
+            );
 
             return back()->with('success', "User '{$user->username}' suspended.");
         } catch (\InvalidArgumentException $e) {
@@ -210,39 +218,27 @@ class UserController extends Controller
     }
 
     /**
-     * Impersonate a customer user (Admin Only).
+     * Impersonate a customer user (Admin or Reseller with users.impersonate ACL).
      */
-    public function impersonate(Request $request, User $user)
+    public function impersonate(Request $request, User $user, ImpersonationService $impersonation)
     {
-        if ($request->user()->cannot('impersonate', $user)) {
-            return back()->with('error', 'Cannot impersonate this user account.');
-        }
+        $impersonation->start($request, $request->user(), $user);
 
-        $adminId = Auth::id();
-        session(['impersonator_id' => $adminId]);
-
-        Auth::login($user);
-
-        return redirect()->route('dashboard')->with('success', "Now impersonating {$user->username}. You can return to admin view anytime.");
+        return redirect()->route('dashboard')->with('success', "Now impersonating {$user->username}. You can return to your account anytime.");
     }
 
     /**
-     * Revert back to the admin user session.
+     * Revert back to the original actor session.
      */
-    public function revertImpersonation(Request $request)
+    public function revertImpersonation(Request $request, ImpersonationService $impersonation)
     {
-        $impersonatorId = session('impersonator_id');
+        $actor = $impersonation->stop($request);
 
-        if (! $impersonatorId) {
+        if (! $actor instanceof User) {
             return redirect()->route('dashboard');
         }
 
-        $admin = User::findOrFail($impersonatorId);
-        session()->forget('impersonator_id');
-
-        Auth::login($admin);
-
-        return redirect()->route('users.index')->with('success', 'Returned to administrator account.');
+        return redirect()->route('users.index')->with('success', "Returned to '{$actor->username}' account.");
     }
 
     /**

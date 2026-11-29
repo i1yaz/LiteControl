@@ -11,6 +11,7 @@ use App\Domains\Backup\Models\Backup;
 use App\Domains\Backup\Models\BackupSchedule;
 use App\Domains\Backup\ValueObjects\BackupFrequency;
 use App\Domains\Backup\ValueObjects\RetentionCount;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\Identity\Models\User;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
@@ -52,7 +53,7 @@ class BackupController extends Controller
             'backups' => $backups,
             'cliBackups' => $cliBackups,
             'schedules' => $schedules,
-            'users' => $canViewAllUsers ? User::where('role', 'user')->get(['id', 'username']) : [],
+            'users' => $canViewAllUsers ? User::visibleTo($user)->where('role', 'user')->get(['id', 'username']) : [],
         ]);
     }
 
@@ -61,7 +62,7 @@ class BackupController extends Controller
      */
     public function create(CreateBackupRequest $request, CreateBackupAction $createBackupAction)
     {
-        $context = $request->tenantContext('user_id');
+        $context = $request->tenantContext('user_id', ResellerPermission::BackupsManage);
 
         try {
             $backup = $createBackupAction->handle($context->owner, $context->actor, $request->ip());

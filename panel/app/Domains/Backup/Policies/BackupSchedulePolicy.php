@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Backup\Policies;
 
 use App\Domains\Backup\Models\BackupSchedule;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Policies\OwnedResourcePolicy;
 
@@ -27,11 +28,11 @@ class BackupSchedulePolicy extends OwnedResourcePolicy
 
     public function update(User $user, BackupSchedule $schedule): bool
     {
-        return $this->owns($user, $schedule);
+        return $this->allowsChildAction($user, $schedule, ResellerPermission::BackupsManage);
     }
 
     public function delete(User $user, BackupSchedule $schedule): bool
     {
-        return $this->owns($user, $schedule);
+        return $this->allowsChildAction($user, $schedule, ResellerPermission::BackupsManage);
     }
 }

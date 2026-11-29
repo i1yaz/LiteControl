@@ -15,10 +15,12 @@ export const PANEL_NAVIGATION = [
         section: 'Administration',
         label: 'Users & Quotas',
         icon: 'users',
-        adminOnly: true,
+        adminOnly: false,
+        requiresResellerPermission: 'users.view',
         children: [
-            { id: 'users.index', label: 'User Directory', route: '/users' },
-            { id: 'packages.index', label: 'Quota Profiles', route: '/packages' },
+            { id: 'users.index', label: 'User Directory', route: '/users', requiresResellerPermission: 'users.view' },
+            { id: 'packages.index', label: 'Quota Profiles', route: '/packages', requiresResellerPermission: 'packages.assign' },
+            { id: 'resellers.index', label: 'Resellers & ACLs', route: '/resellers', adminOnly: true },
         ],
     },
     {

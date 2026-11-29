@@ -3,6 +3,8 @@
 namespace App\Http\Middleware;
 
 use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\Identity\Acl\AclGate;
+use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Queries\ThemeManager;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
@@ -56,7 +58,11 @@ class HandleInertiaRequests extends Middleware
                     'theme' => $user->theme,
                 ] : null,
                 'is_impersonating' => (bool) $request->session()->has('impersonator_id'),
+                'impersonator' => fn () => $request->session()->has('impersonator_id')
+                    ? User::query()->select(['id', 'username', 'name', 'role'])->find((int) $request->session()->get('impersonator_id'))
+                    : null,
                 'features' => fn () => $user ? app(FeatureGate::class)->forUser($user) : [],
+                'reseller_permissions' => fn () => $user ? app(AclGate::class)->resolvedPermissions($user) : [],
             ],
             'php' => [
                 'supported_versions' => PhpVersion::SUPPORTED,

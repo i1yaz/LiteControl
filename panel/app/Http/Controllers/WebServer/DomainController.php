@@ -4,6 +4,7 @@ namespace App\Http\Controllers\WebServer;
 
 use App\Domains\Database\Models\Database;
 use App\Domains\HostingPlans\Services\FeatureGate;
+use App\Domains\Identity\Acl\Enums\ResellerPermission;
 use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
@@ -78,7 +79,7 @@ class DomainController extends Controller
         return Inertia::render('WebServer/Index', [
             'domains' => $domains,
             'phpVersions' => $phpVersions,
-            'users' => $canViewUsers ? User::where('role', 'user')->get(['id', 'username', 'name']) : [],
+            'users' => $canViewUsers ? User::visibleTo($user)->where('role', 'user')->get(['id', 'username', 'name']) : [],
         ]);
     }
 
@@ -88,7 +89,7 @@ class DomainController extends Controller
     public function store(StoreDomainRequest $request)
     {
         $validated = $request->validated();
-        $context = $request->tenantContext('user_id');
+        $context = $request->tenantContext('user_id', ResellerPermission::DomainsCreate);
 
         try {
             $res = $this->createDomain->handle($context->owner, $validated, $context->actor);

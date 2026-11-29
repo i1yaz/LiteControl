@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useTheme } from '@shared/Composables/useTheme';
 import UiConfirmDialog from '@shared/Ui/UiConfirmDialog.vue';
+import ImpersonationBanner from '@shared/Components/ImpersonationBanner.vue';
 import PhpInstallStatusBar from '@shared/Components/PhpInstallStatusBar.vue';
 import ModuleInstallStatusBar from '@shared/Components/ModuleInstallStatusBar.vue';
 
@@ -23,6 +24,7 @@ const layoutComponent = computed(() => {
 </script>
 
 <template>
+    <ImpersonationBanner v-if="!isAuth" />
     <PhpInstallStatusBar v-if="!isAuth" />
     <ModuleInstallStatusBar v-if="!isAuth" />
     <component :is="layoutComponent" v-if="layoutComponent">
