@@ -200,7 +200,7 @@ class ServerController extends Controller
     public function executeRestart(Request $request, ManageServiceAction $manageServiceAction)
     {
         $validated = $request->validate([
-            'action' => ['required', 'string', 'in:ols_restart,ols_reload,mariadb_restart,redis_restart'],
+            'action' => ['required', 'string', 'in:ols_restart,ols_reload,mariadb_restart,redis_restart,worker_restart'],
         ]);
 
         $actionMap = [
@@ -208,6 +208,7 @@ class ServerController extends Controller
             'ols_reload' => ['service' => 'openlitespeed', 'act' => 'reload'],
             'mariadb_restart' => ['service' => 'mariadb', 'act' => 'restart'],
             'redis_restart' => ['service' => 'redis-server', 'act' => 'restart'],
+            'worker_restart' => ['service' => 'litecontrol-worker', 'act' => 'restart'],
         ];
 
         $target = $actionMap[$validated['action']];

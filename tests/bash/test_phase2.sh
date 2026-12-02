@@ -218,8 +218,13 @@ assert_contains "${srv_stats}" '"ram_total_mb":' "server stats returns ram_total
 srv_svcs=$(bash "${CLI}" --json server services)
 assert_contains "${srv_svcs}" '"service":"litecontrol-panel"' "server services lists litecontrol-panel"
 assert_contains "${srv_svcs}" '"service":"litecontrol-php"' "server services lists litecontrol-php"
+assert_contains "${srv_svcs}" '"service":"litecontrol-worker"' "server services lists litecontrol-worker"
 assert_contains "${srv_svcs}" '"service":"openlitespeed"' "server services lists openlitespeed"
 assert_contains "${srv_svcs}" '"service":"redis-server"' "server services lists redis-server"
+
+srv_worker_act=$(bash "${CLI}" --json server service-action litecontrol-worker restart)
+assert_contains "${srv_worker_act}" '"status":"success"' "server service-action litecontrol-worker restart succeeds"
+assert_contains "${srv_worker_act}" '"service":"litecontrol-worker"' "server service-action returns litecontrol-worker"
 
 srv_tz=$(bash "${CLI}" --json server timezone set Asia/Karachi)
 assert_contains "${srv_tz}" '"timezone":"Asia/Karachi"' "server timezone set updates timezone"

@@ -76,6 +76,7 @@ Core Commands:
   status                           Check core services and installed modules status
   credentials                      Show stored panel, MariaDB, and OLS admin credentials
   ols-reload                       Test OpenLiteSpeed config and reload with auto-rollback
+  queue-restart                    Gracefully signal and restart the panel queue worker (litecontrol-worker)
   upgrade [version|branch]         Upgrade LiteControl to the latest or specified Git tag/branch
 
 Management Subcommands:
@@ -108,6 +109,8 @@ cmd_status() {
     redis_state=$(systemctl is-active redis-server 2>/dev/null || echo "inactive")
     local ufw_state
     ufw_state=$(systemctl is-active ufw 2>/dev/null || echo "inactive")
+    local worker_state
+    worker_state=$(systemctl is-active "${PANEL_WORKER_SYSTEMD_SERVICE}" 2>/dev/null || echo "inactive")
     local panel_port
     panel_port=$(cat "${LC_CONF_DIR}/port" 2>/dev/null || echo "${LC_DEFAULT_PORT}")
 
@@ -127,13 +130,14 @@ cmd_status() {
             sep=","
         done
         local data_json
-        data_json=$(printf '{"version":"%s","panel_port":%s,"services":{"openlitespeed":"%s","mariadb":"%s","redis":"%s","ufw":"%s"},"modules":[%s]}' \
+        data_json=$(printf '{"version":"%s","panel_port":%s,"services":{"openlitespeed":"%s","mariadb":"%s","redis":"%s","ufw":"%s","queue_worker":"%s"},"modules":[%s]}' \
             "$(json_escape "${LC_VERSION}")" \
             "${panel_port}" \
             "$(json_escape "${ols_state}")" \
             "$(json_escape "${mariadb_state}")" \
             "$(json_escape "${redis_state}")" \
             "$(json_escape "${ufw_state}")" \
+            "$(json_escape "${worker_state}")" \
             "${mods_items}")
         json_response "success" "LiteControl status retrieved." "${data_json}"
     else
@@ -144,6 +148,7 @@ cmd_status() {
         echo "MariaDB        : ${mariadb_state}"
         echo "Redis          : ${redis_state}"
         echo "UFW Firewall   : ${ufw_state}"
+        echo "Queue Worker   : ${worker_state}"
         echo "Modules        : ${installed_mods[*]:-none}"
     fi
 }
@@ -220,6 +225,25 @@ case "${COMMAND}" in
         else
             if [[ "${LC_JSON_OUTPUT}" -eq 1 ]]; then
                 json_response "error" "OpenLiteSpeed configuration test failed; rolled back to last known good config."
+            fi
+            exit 1
+        fi
+        ;;
+    queue-restart)
+        require_root
+        if panel_queue_restart; then
+            worker_state="active"
+            if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
+                worker_state=$(systemctl is-active "${PANEL_WORKER_SYSTEMD_SERVICE}" 2>/dev/null | head -n1 | tr -d '\r\n' || echo "inactive")
+            fi
+            if [[ "${LC_JSON_OUTPUT}" -eq 1 ]]; then
+                json_response "success" "Panel queue worker restarted." "{\"service\":\"${PANEL_WORKER_SYSTEMD_SERVICE}\",\"status\":\"$(json_escape "${worker_state}")\"}"
+            else
+                log_ok "Panel queue worker (${PANEL_WORKER_SYSTEMD_SERVICE}) restarted."
+            fi
+        else
+            if [[ "${LC_JSON_OUTPUT}" -eq 1 ]]; then
+                json_response "error" "Failed to restart panel queue worker (${PANEL_WORKER_SYSTEMD_SERVICE})."
             fi
             exit 1
         fi

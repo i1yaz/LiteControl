@@ -10,6 +10,8 @@
 /.agent
 /.agents
 /.cursor/
+/.commandcode
+skills-lock.json
 /.idea
 /.nova
 /.phpunit.cache

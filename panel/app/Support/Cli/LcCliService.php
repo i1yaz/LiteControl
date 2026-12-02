@@ -249,6 +249,9 @@ class LcCliService
                         'status' => 'success',
                         'message' => 'Service status retrieved',
                         'data' => [
+                            ['name' => 'litecontrol-panel', 'service' => 'litecontrol-panel', 'status' => 'active', 'enabled' => true, 'description' => 'LiteControl Panel Web Server (Nginx)'],
+                            ['name' => 'litecontrol-php', 'service' => 'litecontrol-php', 'status' => 'active', 'enabled' => true, 'description' => 'LiteControl Panel PHP-FPM Daemon'],
+                            ['name' => 'litecontrol-worker', 'service' => 'litecontrol-worker', 'status' => 'active', 'enabled' => true, 'description' => 'LiteControl Panel Queue Worker'],
                             ['name' => 'openlitespeed', 'service' => 'lshttpd', 'status' => 'active', 'enabled' => true, 'description' => 'OpenLiteSpeed Web Server'],
                             ['name' => 'mariadb', 'service' => 'mariadb', 'status' => 'active', 'enabled' => true, 'description' => 'MariaDB SQL Database Server'],
                             ['name' => 'redis', 'service' => 'redis-server', 'status' => 'active', 'enabled' => true, 'description' => 'Redis In-Memory Cache & Queue'],

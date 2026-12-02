@@ -15,10 +15,39 @@ const props = defineProps({
     webAdmin: Object,
 });
 
+const serviceDescriptions: Record<string, string> = {
+    'litecontrol-panel': 'LiteControl Panel Web Server (Nginx)',
+    'litecontrol-php': 'LiteControl Panel PHP-FPM Daemon',
+    'litecontrol-worker': 'LiteControl Panel Queue Worker (Background Jobs)',
+    openlitespeed: 'OpenLiteSpeed Web Server',
+    lshttpd: 'OpenLiteSpeed Web Server',
+    mariadb: 'MariaDB SQL Database Server',
+    'redis-server': 'Redis In-Memory Cache & Queue',
+    ufw: 'Uncomplicated Firewall',
+    cron: 'Cron Scheduled Tasks',
+    ssh: 'OpenSSH Remote Access',
+    'pure-ftpd-mysql': 'Pure-FTPd Virtual FTP Server',
+    pdns: 'PowerDNS Authoritative Server',
+    postfix: 'Postfix Mail Transfer Agent',
+    dovecot: 'Dovecot IMAP/POP3 Server',
+    opendkim: 'OpenDKIM Mail Signing Service',
+};
+
+const protectedFromStop = new Set(['litecontrol-panel', 'litecontrol-php']);
+
+const getServiceName = (svc) => svc.service || svc.name;
+
+const getServiceDescription = (svc) =>
+    svc.description || serviceDescriptions[getServiceName(svc)] || 'System service';
+
+const canStopService = (svc) => !protectedFromStop.has(getServiceName(svc));
+
 const serviceAction = async (service, action) => {
     if (action === 'stop' && !(await confirmDialog({
         title: 'Stop Service',
-        message: `Are you sure you want to STOP ${service}? This may disrupt hosted sites.`,
+        message: service === 'litecontrol-worker'
+            ? 'Are you sure you want to STOP litecontrol-worker? Background panel jobs will pause until it is started again.'
+            : `Are you sure you want to STOP ${service}? This may disrupt hosted sites.`,
         confirmText: 'Stop Service',
         variant: 'danger',
     }))) {
@@ -155,13 +184,13 @@ const webAdminUrl = computed(() => {
             ]"
             :items-count="services?.length || 0"
         >
-            <tr v-for="svc in services" :key="svc.service || svc.name" class="hover:bg-theme-bg-surface/40 transition-colors">
+            <tr v-for="svc in services" :key="getServiceName(svc)" class="hover:bg-theme-bg-surface/40 transition-colors">
                 <td class="px-4 py-3.5">
                     <div class="flex items-center gap-3">
                         <div class="w-2.5 h-2.5 rounded-full" :class="svc.status === 'active' ? 'bg-theme-success animate-pulse' : 'bg-theme-danger'"></div>
                         <div>
-                            <p class="font-semibold text-theme-text-primary capitalize text-sm">{{ svc.service || svc.name }}</p>
-                            <p class="text-[11px] text-theme-text-muted">{{ svc.description || 'System service' }}</p>
+                            <p class="font-semibold text-theme-text-primary text-sm">{{ getServiceName(svc) }}</p>
+                            <p class="text-[11px] text-theme-text-muted">{{ getServiceDescription(svc) }}</p>
                         </div>
                     </div>
                 </td>
@@ -175,29 +204,31 @@ const webAdminUrl = computed(() => {
                         <UiButton
                             size="xs"
                             variant="secondary"
-                            @click="serviceAction(svc.service || svc.name, 'restart')"
+                            @click="serviceAction(getServiceName(svc), 'restart')"
                             :title="__('Restart')"
                         >
                             <RotateCw class="w-3.5 h-3.5 text-theme-accent" />
                             <span>{{ __('Restart') }}</span>
                         </UiButton>
                         <UiButton
-                            v-if="svc.status === 'active'"
+                            v-if="svc.status === 'active' && canStopService(svc)"
                             size="xs"
                             variant="danger-soft"
-                            @click="serviceAction(svc.service || svc.name, 'stop')"
+                            @click="serviceAction(getServiceName(svc), 'stop')"
                             :title="__('Stop Service')"
                         >
                             <Square class="w-3.5 h-3.5" />
+                            <span>{{ __('Stop') }}</span>
                         </UiButton>
                         <UiButton
-                            v-else
+                            v-else-if="svc.status !== 'active'"
                             size="xs"
                             variant="primary"
-                            @click="serviceAction(svc.service || svc.name, 'start')"
+                            @click="serviceAction(getServiceName(svc), 'start')"
                             :title="__('Start Service')"
                         >
                             <Play class="w-3.5 h-3.5" />
+                            <span>{{ __('Start') }}</span>
                         </UiButton>
                     </div>
                 </td>

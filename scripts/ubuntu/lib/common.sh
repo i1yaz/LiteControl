@@ -70,6 +70,7 @@ export PANEL_FPM_CONF="${PANEL_FPM_CONF:-${PANEL_FPM_DIR}/php-fpm.conf}"
 export NGINX_BIN="${NGINX_BIN:-/usr/sbin/nginx}"
 export PANEL_SYSTEMD_SERVICE="${PANEL_SYSTEMD_SERVICE:-litecontrol-panel}"
 export PANEL_FPM_SYSTEMD_SERVICE="${PANEL_FPM_SYSTEMD_SERVICE:-litecontrol-php}"
+export PANEL_WORKER_SYSTEMD_SERVICE="${PANEL_WORKER_SYSTEMD_SERVICE:-litecontrol-worker}"
 
 # Terminal Colors (disabled automatically when not a TTY or in JSON mode)
 if [[ -t 1 && "${LC_JSON_OUTPUT:-0}" != "1" ]]; then
@@ -460,6 +461,30 @@ panel_safe_reload() {
 
     # Update last_good snapshot now that config is verified healthy
     panel_backup_config
+    return 0
+}
+
+panel_queue_restart() {
+    if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
+        return 0
+    fi
+
+    if [[ -f "${LC_PANEL_DIR}/artisan" ]]; then
+        local php_bin
+        php_bin=$(get_panel_php_bin)
+        su -s /bin/bash "${LC_USER}" -c "cd '${LC_PANEL_DIR}' && ${php_bin} artisan queue:restart" >/dev/null 2>&1 || true
+    fi
+
+    if ! systemctl restart "${PANEL_WORKER_SYSTEMD_SERVICE}" >/dev/null 2>&1; then
+        log_error "Failed to restart ${PANEL_WORKER_SYSTEMD_SERVICE} service."
+        return 1
+    fi
+
+    if ! systemctl is-active --quiet "${PANEL_WORKER_SYSTEMD_SERVICE}"; then
+        log_error "Panel queue worker (${PANEL_WORKER_SYSTEMD_SERVICE}) is not active after restart."
+        return 1
+    fi
+
     return 0
 }
 

@@ -117,7 +117,7 @@ check_unit_state() {
 }
 
 cmd_server_services() {
-    local services=("litecontrol-panel" "litecontrol-php" "openlitespeed" "mariadb" "redis-server" "ufw" "cron" "ssh")
+    local services=("litecontrol-panel" "litecontrol-php" "litecontrol-worker" "openlitespeed" "mariadb" "redis-server" "ufw" "cron" "ssh")
 
     # Include installed optional module services dynamically
     is_module_installed "ftp" && services+=("pure-ftpd-mysql")
@@ -161,6 +161,13 @@ cmd_server_service_action() {
             fi
             if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
                 systemctl "${action}" "${PANEL_FPM_SYSTEMD_SERVICE}"
+            fi
+            ;;
+        litecontrol-worker)
+            if [[ "${action}" == "reload" || "${action}" == "restart" ]]; then
+                panel_queue_restart || emit_error "Panel queue worker restart failed."
+            elif [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
+                systemctl "${action}" "${PANEL_WORKER_SYSTEMD_SERVICE}"
             fi
             ;;
         openlitespeed|lsws|lshttpd)

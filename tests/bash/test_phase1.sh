@@ -274,6 +274,14 @@ assert_eq "${expected_json}" "${ver_json}" "lc-cli --json version output"
 
 help_out=$(bash "${REPO_ROOT}/bin/lc-cli" help)
 assert_contains "${help_out}" "Management Subcommands:" "lc-cli help output"
+assert_contains "${help_out}" "queue-restart" "lc-cli help lists queue-restart command"
+
+queue_out=$(LC_TEST_MODE=1 bash "${REPO_ROOT}/bin/lc-cli" queue-restart)
+assert_contains "${queue_out}" "litecontrol-worker" "lc-cli queue-restart human output"
+
+queue_json=$(LC_TEST_MODE=1 bash "${REPO_ROOT}/bin/lc-cli" --json queue-restart)
+assert_contains "${queue_json}" '"status":"success"' "lc-cli --json queue-restart succeeds"
+assert_contains "${queue_json}" '"service":"litecontrol-worker"' "lc-cli --json queue-restart returns service name"
 
 if unknown_json=$(bash "${REPO_ROOT}/bin/lc-cli" --json invalid_cmd 2>/dev/null); then
     assert_eq "1" "0" "lc-cli should exit non-zero on unknown command"

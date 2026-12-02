@@ -209,7 +209,7 @@ sudo bash install.sh --with-ftp --with-dns --with-mail --with-csf --with-modsec 
 
 ## 🔄 Upgrading LiteControl
 
-LiteControl features an automated, non-destructive upgrade utility (`litecontrol_upgrade.sh`) inspired by CyberPanel. It creates an automated pre-upgrade backup snapshot, migrates database schemas, rebuilds assets, preserves all user data/websites, and reconciles systemd services.
+LiteControl features an automated, non-destructive upgrade utility (`litecontrol_upgrade.sh`) inspired by CyberPanel. It creates an automated pre-upgrade backup snapshot, migrates database schemas, rebuilds assets, preserves all user data/websites, and reconciles and restarts panel services (`litecontrol-panel`, `litecontrol-php`, and the `litecontrol-worker` queue worker).
 
 ### One-Line Upgrade (Always Latest Version)
 
@@ -321,6 +321,13 @@ lc-cli credentials
 
 # Test OpenLiteSpeed syntax and perform a safe reload (with auto-rollback)
 lc-cli ols-reload
+
+# Gracefully signal and restart the panel queue worker (litecontrol-worker)
+lc-cli queue-restart
+
+# Manage system services (including litecontrol-panel, litecontrol-php, litecontrol-worker)
+lc-cli server services
+lc-cli server service-action litecontrol-worker restart
 
 # OpenLiteSpeed WebAdmin Console Control
 lc-cli server webadmin-status
@@ -499,7 +506,8 @@ Output:
       "openlitespeed": "active",
       "mariadb": "active",
       "redis": "active",
-      "ufw": "active"
+      "ufw": "active",
+      "queue_worker": "active"
     },
     "modules": [
       "ftp",
@@ -624,6 +632,9 @@ systemctl status lsws
 systemctl status mariadb
 systemctl status redis-server
 systemctl status litecontrol-worker
+
+# Restart the panel queue worker via CLI
+sudo lc-cli queue-restart
 ```
 
 ### 3. OpenLiteSpeed Configuration Rollback

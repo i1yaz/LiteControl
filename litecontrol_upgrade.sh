@@ -565,7 +565,7 @@ reconcile_panel_services() {
     systemctl daemon-reload
     systemctl enable litecontrol-php.service litecontrol-panel.service litecontrol-worker.service >/dev/null 2>&1 || true
     systemctl restart litecontrol-php.service || true
-    systemctl restart litecontrol-worker.service || true
+    panel_queue_restart || true
 
     if ! panel_safe_reload; then
         log_error "Panel Nginx failed to reload during upgrade; rolled back."

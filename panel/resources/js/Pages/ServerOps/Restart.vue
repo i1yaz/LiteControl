@@ -133,6 +133,29 @@ const execute = async (actionName) => {
                     Restart Redis
                 </UiButton>
             </UiCard>
+
+            <!-- Panel Queue Worker Restart -->
+            <UiCard class="flex flex-col justify-between space-y-4">
+                <div class="flex items-start gap-3">
+                    <div class="p-2.5 rounded-theme-md bg-theme-info-bg text-theme-info-text border border-theme-info-border">
+                        <RotateCw class="w-5 h-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-theme-text-primary">{{ __('Panel Queue Worker Restart') }}</h2>
+                        <p class="text-xs text-theme-text-secondary mt-1">
+                            Gracefully signals and restarts the LiteControl background queue worker (litecontrol-worker).
+                        </p>
+                    </div>
+                </div>
+                <UiButton
+                    @click="execute('worker_restart')"
+                    :loading="form.processing"
+                    variant="secondary"
+                    class="w-full"
+                >
+                    Restart Queue Worker
+                </UiButton>
+            </UiCard>
         </div>
     </div>
 </template>
