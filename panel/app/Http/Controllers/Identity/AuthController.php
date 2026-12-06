@@ -10,6 +10,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,15 +37,28 @@ class AuthController extends Controller
         ]);
 
         $remember = $request->boolean('remember');
+        $throttleKey = 'login:'.Str::lower($credentials['username']).'|'.$request->ip();
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            throw ValidationException::withMessages([
+                'username' => __('Too many login attempts. Please try again in :seconds seconds.', ['seconds' => $seconds]),
+            ]);
+        }
 
         // Allow logging in via username OR email
         $field = filter_var($credentials['username'], FILTER_VALIDATE_EMAIL) ? 'email' : 'username';
 
         if (! Auth::attempt([$field => $credentials['username'], 'password' => $credentials['password']], $remember)) {
+            RateLimiter::hit($throttleKey, 60);
+
             throw ValidationException::withMessages([
                 'username' => __('The provided credentials do not match our records.'),
             ]);
         }
+
+        RateLimiter::clear($throttleKey);
 
         $request->session()->regenerate();
 
@@ -133,6 +148,16 @@ class AuthController extends Controller
         }
 
         if (! $verified) {
+            $attempts = (int) $request->session()->get('two_factor.login.attempts', 0) + 1;
+            if ($attempts >= 5) {
+                $this->clearTwoFactorSession($request);
+
+                return redirect()->route('login')->withErrors([
+                    'username' => __('Too many invalid two-factor authentication attempts. Please log in again.'),
+                ]);
+            }
+            $request->session()->put('two_factor.login.attempts', $attempts);
+
             throw ValidationException::withMessages([
                 'code' => __('The provided two-factor authentication code was invalid.'),
             ]);

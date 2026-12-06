@@ -419,9 +419,14 @@ class SecurityController extends Controller
     /**
      * Confirm and enable Two-Factor Authentication.
      */
-    public function confirmTwoFactor(Request $request, TotpService $totp)
+    public function confirmTwoFactor(Request $request, TotpService $totp, \App\Domains\Shared\Contracts\AuditLoggerInterface $auditLogger)
     {
+        if ($request->session()->has('impersonator_id')) {
+            abort(403, 'Two-factor authentication cannot be modified during impersonation.');
+        }
+
         $request->validate([
+            'current_password' => ['required', 'current_password'],
             'code' => ['required', 'string'],
         ]);
 
@@ -443,7 +448,7 @@ class SecurityController extends Controller
 
         $request->session()->forget('two_factor.pending_secret');
 
-        AuditLog::create([
+        $auditLogger->log([
             'user_id' => $user->id,
             'action' => 'enable_2fa',
             'command' => 'auth.2fa.enable',
@@ -459,11 +464,19 @@ class SecurityController extends Controller
     /**
      * Toggle Two-Factor Authentication.
      */
-    public function toggleTwoFactor(Request $request)
+    public function toggleTwoFactor(Request $request, \App\Domains\Shared\Contracts\AuditLoggerInterface $auditLogger)
     {
+        if ($request->session()->has('impersonator_id')) {
+            abort(403, 'Two-factor authentication cannot be modified during impersonation.');
+        }
+
         $user = Auth::user();
 
         if ($user->two_factor_confirmed_at) {
+            $request->validate([
+                'current_password' => ['required', 'current_password'],
+            ]);
+
             $user->update([
                 'two_factor_secret' => null,
                 'two_factor_recovery_codes' => null,
@@ -474,7 +487,7 @@ class SecurityController extends Controller
             return redirect()->route('security.two-factor');
         }
 
-        AuditLog::create([
+        $auditLogger->log([
             'user_id' => $user->id,
             'action' => 'toggle_2fa',
             'command' => 'auth.2fa',

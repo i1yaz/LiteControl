@@ -16,6 +16,26 @@ class EnsureUserIsActive
     {
         $user = $request->user();
 
+        if ($request->hasSession() && $request->session()->has('impersonator_id')) {
+            $impersonator = User::find($request->session()->get('impersonator_id'));
+
+            if (! $impersonator instanceof User || ! $impersonator->isEffectivelyActive()) {
+                $message = __('The impersonating account has been suspended. Please contact server administration.');
+
+                if ($request->is('api/*') || ($request->expectsJson() && ! $request->header('X-Inertia'))) {
+                    return response()->json(['message' => $message], 403);
+                }
+
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return redirect()->route('login')->withErrors([
+                    'username' => $message,
+                ]);
+            }
+        }
+
         if (! $user instanceof User || $user->isEffectivelyActive()) {
             return $next($request);
         }

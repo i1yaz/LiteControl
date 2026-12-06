@@ -67,6 +67,15 @@ class ImpersonationService
         $impersonated = $request->user();
 
         $request->session()->forget(self::SESSION_KEY);
+
+        if (! $impersonator->isEffectivelyActive()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return null;
+        }
+
         Auth::login($impersonator);
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
