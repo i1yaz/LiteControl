@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -131,6 +132,22 @@ func (p FetchPayload) Validate() error {
 		return errors.New("fetch payload requires a non-empty commit_sha")
 	}
 
+	if p.TarballURL != "" {
+		if err := validateProviderFetchURL("tarball_url", p.TarballURL); err != nil {
+			return err
+		}
+	}
+	if p.CloneURL != "" {
+		if err := validateProviderFetchURL("clone_url", p.CloneURL); err != nil {
+			return err
+		}
+	}
+	if p.Branch != "" {
+		if err := validateGitRefArg("branch", p.Branch); err != nil {
+			return err
+		}
+	}
+
 	switch p.Mode {
 	case "tarball":
 		if strings.TrimSpace(p.TarballURL) == "" {
@@ -151,6 +168,47 @@ func (p FetchPayload) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unsupported fetch payload mode %q: expected \"tarball\" or \"shallow_clone\"", p.Mode)
+	}
+
+	return nil
+}
+
+func validateProviderFetchURL(field, raw string) error {
+	if strings.HasPrefix(raw, "-") {
+		return fmt.Errorf("fetch payload %s must not start with '-'", field)
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f {
+			return fmt.Errorf("fetch payload %s must not contain whitespace or control characters", field)
+		}
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("fetch payload %s is not a valid URL: %w", field, err)
+	}
+	if strings.ToLower(parsed.Scheme) != "https" {
+		return fmt.Errorf("fetch payload %s must use https scheme", field)
+	}
+	if strings.TrimSpace(parsed.Hostname()) == "" {
+		return fmt.Errorf("fetch payload %s must include a valid hostname", field)
+	}
+
+	return nil
+}
+
+func validateGitRefArg(field, raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("fetch payload %s must not be empty", field)
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return fmt.Errorf("fetch payload %s must not start with '-'", field)
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("fetch payload %s must not contain control characters", field)
+		}
 	}
 
 	return nil

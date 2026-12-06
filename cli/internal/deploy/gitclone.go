@@ -145,6 +145,7 @@ func FetchProviderShallowClone(
 	env := []string{
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=" + scriptPath,
+		"GIT_ALLOW_PROTOCOL=https",
 	}
 
 	branch := strings.TrimSpace(fetch.Branch)
@@ -152,12 +153,10 @@ func FetchProviderShallowClone(
 		branch = strings.TrimSpace(spec.Repo.Branch)
 	}
 
-	cloneCmd := fmt.Sprintf(
-		"git clone --depth 1 --single-branch --branch %s %s %s",
-		shellQuote(branch),
-		shellQuote(fetch.CloneURL),
-		shellQuote(releaseDir),
-	)
+	cloneCmd, err := buildProviderShallowCloneCommand(branch, fetch.CloneURL, releaseDir)
+	if err != nil {
+		return CommitMeta{}, err
+	}
 
 	if err := RunAsTenantUser(ctx, spec.LinuxUser, spec.DomainRoot, env, cloneCmd, logWriter); err != nil {
 		return CommitMeta{}, fmt.Errorf("provider shallow clone failed: %w", err)
@@ -179,4 +178,20 @@ func FetchProviderShallowClone(
 
 	success = true
 	return meta, nil
+}
+
+func buildProviderShallowCloneCommand(branch, cloneURL, releaseDir string) (string, error) {
+	if err := validateGitRefArg("branch", branch); err != nil {
+		return "", err
+	}
+	if err := validateProviderFetchURL("clone_url", cloneURL); err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf(
+		"git -c protocol.file.allow=never -c protocol.ext.allow=never clone --depth 1 --single-branch --branch %s -- %s %s",
+		shellQuote(branch),
+		shellQuote(cloneURL),
+		shellQuote(releaseDir),
+	), nil
 }

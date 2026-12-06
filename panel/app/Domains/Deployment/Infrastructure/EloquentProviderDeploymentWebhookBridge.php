@@ -11,8 +11,10 @@ use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\SourceControl\Contracts\ProviderDeploymentWebhookBridgeInterface;
 use App\Domains\SourceControl\Enums\SourceMode;
+use App\Rules\RepoFullName;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 
 class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebhookBridgeInterface
 {
@@ -156,11 +158,16 @@ class EloquentProviderDeploymentWebhookBridge implements ProviderDeploymentWebho
 
     public function syncRepositoryFullName(int $gitProviderId, string $remoteRepoId, string $fullName): int
     {
+        $normalizedFullName = trim($fullName);
+        if (! RepoFullName::isValid($normalizedFullName)) {
+            throw new InvalidArgumentException('Invalid repository full_name supplied for syncRepositoryFullName.');
+        }
+
         return DomainDeploymentConfig::query()
             ->where('git_provider_id', $gitProviderId)
             ->where('remote_repo_id', $remoteRepoId)
             ->update([
-                'remote_repo_full_name' => $fullName,
+                'remote_repo_full_name' => $normalizedFullName,
             ]);
     }
 }

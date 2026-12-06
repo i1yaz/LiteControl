@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\SourceControl;
 
+use App\Rules\RepoFullName;
 use App\Rules\SafeRelativePath;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -23,7 +24,7 @@ class BindDomainSourceControlRequest extends FormRequest
         return [
             'git_provider_id' => ['required', 'integer', 'exists:git_providers,id'],
             'remote_repo_id' => ['required', 'string', 'max:64'],
-            'remote_repo_full_name' => ['required', 'string', 'max:255', 'regex:/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/'],
+            'remote_repo_full_name' => ['required', 'string', 'max:255', new RepoFullName],
             'branch' => ['required', 'string', 'max:120'],
             'auto_deploy' => ['sometimes', 'boolean'],
             'confirm_clear_credentials' => ['sometimes', 'boolean'],

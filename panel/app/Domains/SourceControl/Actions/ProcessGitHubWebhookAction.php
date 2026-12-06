@@ -14,6 +14,7 @@ use App\Domains\SourceControl\Exceptions\GitProviderApiException;
 use App\Domains\SourceControl\Models\GitProvider;
 use App\Domains\SourceControl\ValueObjects\IncomingWebhookPayload;
 use App\Domains\SourceControl\ValueObjects\WebhookProcessingResult;
+use App\Rules\RepoFullName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -390,6 +391,25 @@ class ProcessGitHubWebhookAction
 
         $updatedCount = 0;
         if ($remoteRepoId !== '' && $fullName !== '') {
+            if (! RepoFullName::isValid($fullName)) {
+                Log::warning('Ignored GitHub repository webhook with invalid repository.full_name.', [
+                    'provider_uuid' => $provider->uuid,
+                    'repo_id' => $remoteRepoId,
+                    'action' => $action,
+                    'delivery_id' => $incoming->deliveryId,
+                ]);
+
+                return new WebhookProcessingResult(
+                    httpStatus: 200,
+                    status: 'ignored',
+                    reason: 'invalid_repository_full_name',
+                    meta: [
+                        'event' => 'repository',
+                        'action' => $action,
+                    ],
+                );
+            }
+
             $updatedCount = $this->deploymentBridge->syncRepositoryFullName(
                 gitProviderId: $provider->id,
                 remoteRepoId: $remoteRepoId,

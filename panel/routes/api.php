@@ -11,4 +11,5 @@ Route::post('/webhooks/deploy/{webhook_token}', DeploymentWebhookController::cla
     ->name('api.webhooks.deploy');
 
 Route::post('/webhooks/git-providers/{uuid}', GitProviderWebhookController::class)
+    ->middleware('throttle:git-provider-webhooks')
     ->name('api.webhooks.git-providers');
