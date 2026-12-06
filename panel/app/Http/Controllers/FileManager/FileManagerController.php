@@ -292,7 +292,35 @@ class FileManagerController extends Controller
         if ($request->hasFile('files')) {
             foreach ($request->file('files') as $uploadedFile) {
                 $filename = $uploadedFile->getClientOriginalName();
-                $uploadedFile->move($destDir->fullPath, $filename);
+                if (
+                    $filename === ''
+                    || $filename === '.'
+                    || $filename === '..'
+                    || str_contains($filename, "\0")
+                    || str_contains($filename, '/')
+                    || str_contains($filename, '\\')
+                ) {
+                    return response()->json(['status' => 'error', 'message' => 'Invalid filename.'], 422);
+                }
+
+                $targetSubpath = trim($destDir->subpath.'/'.$filename, '/');
+                $stagedPath = $uploadedFile->getRealPath();
+                if ($stagedPath === false || ! is_file($stagedPath)) {
+                    return response()->json(['status' => 'error', 'message' => 'Failed to read uploaded file.'], 422);
+                }
+
+                try {
+                    $targetPath = new SystemPath($baseDir, $targetSubpath, mustExist: false);
+                    $this->driver->uploadFile($targetPath, $stagedPath);
+                } catch (InvalidArgumentException) {
+                    return response()->json(['status' => 'error', 'message' => 'Access denied.'], 403);
+                } catch (RuntimeException $e) {
+                    return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+                } finally {
+                    if (is_file($stagedPath)) {
+                        @unlink($stagedPath);
+                    }
+                }
             }
         }
 

@@ -812,7 +812,11 @@ class LcCliService
 
             case 'filemanager':
                 if ($sub === 'list') {
-                    $target = (string) ($args[1] ?? '');
+                    $baseDir = (string) ($args[1] ?? '');
+                    $relPath = trim((string) ($args[2] ?? ''), '/');
+                    $target = $relPath === ''
+                        ? $baseDir
+                        : rtrim($baseDir, '/\\').DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
                     $items = [];
                     if ($target !== '' && is_dir($target)) {
                         foreach (@scandir($target) ?: [] as $entry) {

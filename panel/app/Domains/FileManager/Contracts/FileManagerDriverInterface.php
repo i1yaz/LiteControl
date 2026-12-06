@@ -53,4 +53,9 @@ interface FileManagerDriverInterface
      * Ensure a directory exists at the given path.
      */
     public function ensureDirectory(SystemPath $path): void;
+
+    /**
+     * Upload a staged temporary file to the confined target path.
+     */
+    public function uploadFile(SystemPath $path, string $stagedTempPath): void;
 }

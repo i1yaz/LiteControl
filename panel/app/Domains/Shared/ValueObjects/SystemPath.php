@@ -14,7 +14,7 @@ final readonly class SystemPath
 
     public function __construct(string $baseDir, string $subpath = '', bool $mustExist = false)
     {
-        if (trim($baseDir) === '') {
+        if (trim($baseDir) === '' || str_contains($baseDir, "\0")) {
             throw new InvalidArgumentException('Base directory cannot be empty.');
         }
 

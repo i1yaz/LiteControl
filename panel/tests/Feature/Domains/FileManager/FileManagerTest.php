@@ -118,27 +118,27 @@ class FileManagerTest extends TestCase
         $mockCli = Mockery::mock(LcCliService::class);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['create', $filePath->fullPath, 'file'])
+            ->with('filemanager', ['create', $filePath->baseDir, $filePath->subpath, 'file'])
             ->andReturn(['status' => 'success', 'data' => []]);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['write', $filePath->fullPath, base64_encode('Hello LiteControl')])
+            ->with('filemanager', ['write', $filePath->baseDir, $filePath->subpath, base64_encode('Hello LiteControl')])
             ->andReturn(['status' => 'success', 'data' => []]);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['read', $filePath->fullPath, '5242880'])
+            ->with('filemanager', ['read', $filePath->baseDir, $filePath->subpath, '5242880'])
             ->andReturn(['status' => 'success', 'data' => ['content' => 'Hello LiteControl', 'size' => 17]]);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['list', $dirPath->fullPath])
+            ->with('filemanager', ['list', $dirPath->baseDir, $dirPath->subpath])
             ->andReturn(['status' => 'success', 'data' => [['name' => 'hello.txt']]]);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['chmod', $filePath->fullPath, '0644'])
+            ->with('filemanager', ['chmod', $filePath->baseDir, $filePath->subpath, '0644'])
             ->andReturn(['status' => 'success', 'data' => ['permissions' => '0644']]);
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['delete', $filePath->fullPath])
+            ->with('filemanager', ['delete', $filePath->baseDir, $filePath->subpath])
             ->andReturn(['status' => 'success', 'data' => []]);
 
         $this->app->instance(LcCliService::class, $mockCli);
@@ -175,7 +175,7 @@ class FileManagerTest extends TestCase
 
         $mockCli->shouldReceive('run')
             ->once()
-            ->with('filemanager', ['list', $path->fullPath])
+            ->with('filemanager', ['list', $path->baseDir, $path->subpath])
             ->andReturn([
                 'status' => 'success',
                 'message' => 'Directory listed.',
@@ -216,5 +216,27 @@ class FileManagerTest extends TestCase
         $this->assertSame('1.5 KB', $items[1]['size_human']);
         $this->assertSame('php', $items[1]['extension']);
         $this->assertSame('0644', $items[1]['permissions']);
+    }
+
+    public function test_cli_file_manager_adapter_uploads_staged_file_with_confined_contract(): void
+    {
+        $targetPath = new SystemPath($this->tempBase, 'public_html/index.php');
+        $stagedTemp = tempnam(sys_get_temp_dir(), 'lc_up_');
+        file_put_contents($stagedTemp, '<?php echo "ok";');
+
+        try {
+            $mockCli = Mockery::mock(LcCliService::class);
+            $mockCli->shouldReceive('run')
+                ->once()
+                ->with('filemanager', ['upload', $targetPath->baseDir, $targetPath->subpath, $stagedTemp])
+                ->andReturn(['status' => 'success', 'message' => 'File uploaded.', 'data' => []]);
+
+            $adapter = new \App\Domains\FileManager\Infrastructure\CliFileManagerAdapter($mockCli);
+            $adapter->uploadFile($targetPath, $stagedTemp);
+        } finally {
+            if (is_file($stagedTemp)) {
+                @unlink($stagedTemp);
+            }
+        }
     }
 }

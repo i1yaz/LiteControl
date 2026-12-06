@@ -15,7 +15,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function listDirectory(SystemPath $path): array
     {
-        $args = ['list', $path->fullPath];
+        $args = ['list', $path->baseDir, $path->subpath];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -69,7 +69,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function readFile(SystemPath $path, int $maxBytes = 5242880): array
     {
-        $args = ['read', $path->fullPath, (string) $maxBytes];
+        $args = ['read', $path->baseDir, $path->subpath, (string) $maxBytes];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -84,7 +84,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function writeFile(SystemPath $path, string $content): void
     {
-        $args = ['write', $path->fullPath, base64_encode($content)];
+        $args = ['write', $path->baseDir, $path->subpath, base64_encode($content)];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -94,7 +94,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function createEntry(SystemPath $path, string $type): void
     {
-        $args = ['create', $path->fullPath, $type];
+        $args = ['create', $path->baseDir, $path->subpath, $type];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -104,7 +104,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function deleteEntry(SystemPath $path): void
     {
-        $args = ['delete', $path->fullPath];
+        $args = ['delete', $path->baseDir, $path->subpath];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -115,7 +115,7 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
     public function chmodEntry(SystemPath $path, int $octalMode): string
     {
         $mode = sprintf('%04o', $octalMode);
-        $args = ['chmod', $path->fullPath, $mode];
+        $args = ['chmod', $path->baseDir, $path->subpath, $mode];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
@@ -127,11 +127,21 @@ class CliFileManagerAdapter implements FileManagerDriverInterface
 
     public function ensureDirectory(SystemPath $path): void
     {
-        $args = ['mkdir', $path->fullPath];
+        $args = ['mkdir', $path->baseDir, $path->subpath];
         $res = $this->lcCli->run('filemanager', $args);
 
         if (($res['status'] ?? '') !== 'success') {
             throw new LcCliException($res['message'] ?? 'Failed to ensure directory.', 'filemanager', $args, $res);
+        }
+    }
+
+    public function uploadFile(SystemPath $path, string $stagedTempPath): void
+    {
+        $args = ['upload', $path->baseDir, $path->subpath, $stagedTempPath];
+        $res = $this->lcCli->run('filemanager', $args);
+
+        if (($res['status'] ?? '') !== 'success') {
+            throw new LcCliException($res['message'] ?? 'Failed to upload file.', 'filemanager', $args, $res);
         }
     }
 }
