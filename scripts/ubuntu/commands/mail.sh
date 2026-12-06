@@ -59,6 +59,10 @@ ensure_go_cli_binary() {
 read_panel_env() {
     local key="$1"
     local env_file="${LC_PANEL_DIR}/.env"
+    if [[ -L "${env_file}" ]]; then
+        echo "Refusing to read symlinked panel env file: ${env_file}" >&2
+        return 1
+    fi
     if [[ ! -f "${env_file}" ]]; then
         return 0
     fi
@@ -70,6 +74,17 @@ read_panel_env() {
     line="${line%\'}"
     line="${line#\'}"
     printf "%s" "${line}"
+}
+
+validate_mail_db_params() {
+    if ! [[ "${MAIL_DB_HOST}" =~ ^(127\.0\.0\.1|localhost|::1|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)$ ]]; then
+        echo "Invalid MAIL_DB_HOST '${MAIL_DB_HOST}'." >&2
+        exit 1
+    fi
+    if ! [[ "${MAIL_DB_NAME}" =~ ^[A-Za-z0-9_]+$ ]]; then
+        echo "Invalid MAIL_DB_NAME '${MAIL_DB_NAME}'." >&2
+        exit 1
+    fi
 }
 
 SUBCMD="${1:-}"
@@ -99,14 +114,16 @@ if [[ -z "${MAIL_RO_DB_PASSWORD:-}" && "${LC_TEST_MODE:-0}" != "1" ]]; then
 fi
 
 if [[ -z "${MAIL_DB_HOST:-}" ]]; then
-    panel_db_host="$(read_panel_env "DB_HOST")"
+    panel_db_host="$(read_panel_env "DB_HOST")" || exit 1
     export MAIL_DB_HOST="${panel_db_host:-127.0.0.1}"
 fi
 
 if [[ -z "${MAIL_DB_NAME:-}" ]]; then
-    panel_db_name="$(read_panel_env "DB_DATABASE")"
+    panel_db_name="$(read_panel_env "DB_DATABASE")" || exit 1
     export MAIL_DB_NAME="${panel_db_name:-litecontrol}"
 fi
+
+validate_mail_db_params
 
 SUBCMD="${1:-}"
 

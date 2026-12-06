@@ -105,6 +105,9 @@ cmd_user_add() {
     if [[ "${#password}" -lt 8 ]]; then
         emit_error "Password must be at least 8 characters long."
     fi
+    if [[ "${password}" == *$'\n'* || "${password}" == *$'\r'* ]]; then
+        emit_error "Password must not contain newline or carriage return characters."
+    fi
     if ! [[ "${quota_mb}" =~ ^[0-9]+$ ]]; then
         emit_error "Quota MB must be a non-negative integer."
     fi
@@ -297,7 +300,17 @@ cmd_user_ssh_key() {
     local ssh_dir="${home_dir}/.ssh"
     local auth_file="${ssh_dir}/authorized_keys"
 
+    if [[ -L "${home_dir}" || -L "${ssh_dir}" || -L "${auth_file}" ]]; then
+        emit_error "Refusing to modify SSH keys: symlink detected in '${ssh_dir}'."
+    fi
+    if [[ -e "${ssh_dir}" && ! -d "${ssh_dir}" ]]; then
+        emit_error "Refusing to modify SSH keys: '${ssh_dir}' is not a directory."
+    fi
+
     mkdir -p "${ssh_dir}"
+    if [[ -L "${ssh_dir}" || -L "${auth_file}" ]]; then
+        emit_error "Refusing to modify SSH keys: symlink detected in '${ssh_dir}'."
+    fi
 
     if [[ -z "${key_data}" || "${key_data}" == "-" || "${key_data}" == "clear" ]]; then
         rm -f "${auth_file}"
@@ -316,7 +329,10 @@ cmd_user_ssh_key() {
     chmod 700 "${ssh_dir}"
 
     if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
-        chown -R "${user}:${user}" "${ssh_dir}" 2>/dev/null || true
+        chown "${user}:${user}" "${ssh_dir}" 2>/dev/null || true
+        if [[ -f "${auth_file}" && ! -L "${auth_file}" ]]; then
+            chown "${user}:${user}" "${auth_file}" 2>/dev/null || true
+        fi
     fi
 
     local data_json

@@ -65,6 +65,20 @@ fi
 COMMAND="${1:-help}"
 shift || true
 
+# Enforce privilege separation: block root-only commands when invoked via non-root sudo (e.g. panel user)
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    case "${COMMAND}" in
+        credentials|upgrade)
+            if [[ "${LC_JSON_OUTPUT}" -eq 1 ]]; then
+                json_response "error" "Command '${COMMAND}' is not permitted via panel sudo."
+            else
+                log_error "Command '${COMMAND}' is not permitted via panel sudo."
+            fi
+            exit 1
+            ;;
+    esac
+fi
+
 show_help() {
     cat <<EOF
 LiteControl CLI Engine v${LC_VERSION} (Experimental - Not for Production Use)

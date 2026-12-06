@@ -30,10 +30,31 @@ _webmail_read_state_hostname() {
         | sed -E 's/.*"hostname"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true
 }
 
+_webmail_assert_no_symlinks() {
+    local p
+    for p in "$@"; do
+        if [[ -L "${p}" ]]; then
+            echo "Refusing webmail operation: symlink detected at '${p}'." >&2
+            return 1
+        fi
+    done
+}
+
 _webmail_write_snappymail_configs() {
     local app_dir="$1"
     local config_dir="${WEBMAIL_DATA_DIR}/_data_/_default_/configs"
     local domains_dir="${WEBMAIL_DATA_DIR}/_data_/_default_/domains"
+    _webmail_assert_no_symlinks \
+        "${WEBMAIL_BASE_DIR}" \
+        "${WEBMAIL_DATA_DIR}" \
+        "${app_dir}" \
+        "${WEBMAIL_DATA_DIR}/_data_" \
+        "${WEBMAIL_DATA_DIR}/_data_/_default_" \
+        "${config_dir}" \
+        "${domains_dir}" \
+        "${config_dir}/application.ini" \
+        "${domains_dir}/default.json" \
+        "${app_dir}/include.php" || return 1
     mkdir -p "${config_dir}" "${domains_dir}"
 
     cat > "${config_dir}/application.ini" <<'EOF'
@@ -162,10 +183,19 @@ cmd_webmail_install() {
     fi
 
     # 2. Create directory layout
+    _webmail_assert_no_symlinks "${WEBMAIL_BASE_DIR}" "${WEBMAIL_DATA_DIR}" "${app_dir}" || return 1
     mkdir -p "${app_dir}" "${WEBMAIL_DATA_DIR}"
 
     # 3. Download and extract SnappyMail if not already present
     if [[ ! -f "${app_dir}/index.php" && "${LC_TEST_MODE:-0}" != "1" ]]; then
+        if [[ "${SNAPPYMAIL_DOWNLOAD_URL}" != https://* ]]; then
+            echo "Refusing non-HTTPS SnappyMail download URL: ${SNAPPYMAIL_DOWNLOAD_URL}" >&2
+            return 1
+        fi
+        if [[ -z "${LC_SNAPPYMAIL_SHA256:-}" ]]; then
+            echo "Refusing unverified SnappyMail download: LC_SNAPPYMAIL_SHA256 must be set." >&2
+            return 1
+        fi
         local tmp_tar
         tmp_tar="$(mktemp /tmp/snappymail-XXXXXX.tar.gz)"
         if ! curl -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "${tmp_tar}" "${SNAPPYMAIL_DOWNLOAD_URL}"; then
@@ -173,7 +203,14 @@ cmd_webmail_install() {
             echo "Failed to download SnappyMail from ${SNAPPYMAIL_DOWNLOAD_URL}." >&2
             return 1
         fi
-        tar -xzf "${tmp_tar}" -C "${app_dir}"
+        local actual_sha256
+        actual_sha256="$(sha256sum "${tmp_tar}" | awk '{print $1}')"
+        if [[ "${actual_sha256,,}" != "${LC_SNAPPYMAIL_SHA256,,}" ]]; then
+            rm -f "${tmp_tar}"
+            echo "SnappyMail tarball SHA-256 mismatch (expected ${LC_SNAPPYMAIL_SHA256}, got ${actual_sha256})." >&2
+            return 1
+        fi
+        tar --no-same-owner -xzf "${tmp_tar}" -C "${app_dir}"
         rm -f "${tmp_tar}"
     fi
 
