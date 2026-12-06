@@ -14,6 +14,7 @@ use App\Domains\Identity\Events\UserCreated;
 use App\Domains\Identity\Models\User;
 use App\Domains\Identity\ValueObjects\LinuxUsername;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -71,36 +72,46 @@ class CreateUserAction
             }
         }
 
-        // 1. Create Linux user via UserDriverInterface (throws LcCliException on failure)
-        $this->userDriver->createUser($username, $data['password'], (int) $package->disk_quota_mb);
-
-        // 2. Set SSH public key if provided
-        if (! empty($data['ssh_public_key'])) {
-            try {
-                $this->userDriver->updateSshKey($username, $data['ssh_public_key']);
-            } catch (\Throwable) {
-                // Non-fatal
+        $provisionAndCreate = function () use ($data, $actor, $username, $package, $poolGate, $targetRole, $resellerId): User {
+            if ($actor instanceof User && $actor->isReseller()) {
+                $poolGate->assertCanAssignUser($actor, $package);
             }
-        }
 
-        // 3. Create database user record (reseller_id assigned explicitly, never mass-assigned)
-        $user = DB::transaction(function () use ($data, $username, $package, $targetRole, $resellerId): User {
-            $user = new User([
-                'username' => $username->value,
-                'name' => $data['name'],
-                'email' => $data['email'],
-                'password' => $data['password'],
-                'role' => $targetRole->value,
-                'package_id' => $package->id,
-                'home_directory' => "/home/{$username->value}",
-                'status' => 'active',
-                'ssh_public_key' => $data['ssh_public_key'] ?? null,
-            ]);
-            $user->reseller_id = $resellerId;
-            $user->save();
+            // 1. Create Linux user via UserDriverInterface (throws LcCliException on failure)
+            $this->userDriver->createUser($username, $data['password'], (int) $package->disk_quota_mb);
 
-            return $user;
-        });
+            // 2. Set SSH public key if provided
+            if (! empty($data['ssh_public_key'])) {
+                try {
+                    $this->userDriver->updateSshKey($username, $data['ssh_public_key']);
+                } catch (\Throwable) {
+                    // Non-fatal
+                }
+            }
+
+            // 3. Create database user record (reseller_id assigned explicitly, never mass-assigned)
+            return DB::transaction(function () use ($data, $username, $package, $targetRole, $resellerId): User {
+                $user = new User([
+                    'username' => $username->value,
+                    'name' => $data['name'],
+                    'email' => $data['email'],
+                    'password' => $data['password'],
+                    'role' => $targetRole->value,
+                    'package_id' => $package->id,
+                    'home_directory' => "/home/{$username->value}",
+                    'status' => 'active',
+                    'ssh_public_key' => $data['ssh_public_key'] ?? null,
+                ]);
+                $user->reseller_id = $resellerId;
+                $user->save();
+
+                return $user;
+            });
+        };
+
+        $user = ($actor instanceof User && $actor->isReseller())
+            ? Cache::lock("reseller-pool:{$actor->id}", 60)->block(15, $provisionAndCreate)
+            : $provisionAndCreate();
 
         $event = new UserCreated($user, $data, $actor);
         event($event);

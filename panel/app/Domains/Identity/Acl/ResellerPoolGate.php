@@ -37,6 +37,9 @@ class ResellerPoolGate
 
         $profile = $this->requireProfile($reseller, 'package_id');
 
+        // 0. Enforce reseller allowed_features ceiling on the assigned package
+        $this->assertPackageFeaturesAllowed($reseller, $package->resolvedFeatures());
+
         // 1. Check max_users cap on new child creation
         if ($existingChild === null && $profile->max_users !== null && $profile->max_users >= 0) {
             $currentChildren = $reseller->childUsers()->count();
@@ -266,7 +269,7 @@ class ResellerPoolGate
         }
 
         $childUsernames = $reseller->childUsers()->pluck('username')->all();
-        $actual = $this->resolveActualUsage($childUsernames, $actualUsageOverride);
+        $actual = $this->resolveActualUsage($childUsernames, $actualUsageOverride, failClosed: true);
 
         if ($hasFiniteDiskCap && $actual['disk_mb'] >= $profile->max_disk_mb) {
             throw ValidationException::withMessages([
@@ -286,7 +289,7 @@ class ResellerPoolGate
      * @param  array{disk_mb?: int|float, bandwidth_mb?: int|float}|null  $actualUsageOverride
      * @return array{disk_mb: int, bandwidth_mb: int}
      */
-    private function resolveActualUsage(array $childUsernames, ?array $actualUsageOverride = null): array
+    private function resolveActualUsage(array $childUsernames, ?array $actualUsageOverride = null, bool $failClosed = false): array
     {
         if ($actualUsageOverride !== null) {
             return [
@@ -309,12 +312,17 @@ class ResellerPoolGate
             foreach ($driver->listUsers() as $item) {
                 $uname = (string) ($item['username'] ?? '');
                 if (isset($lookup[$uname])) {
-                    $diskBytes += (int) ($item['disk_usage_bytes'] ?? 0);
+                    $diskBytes += (int) ($item['disk_usage_bytes'] ?? ($item['used_bytes'] ?? 0));
                     $bandwidthMb += (int) ($item['bandwidth_usage_mb'] ?? 0);
                 }
             }
         } catch (\Throwable) {
-            // If CLI stats fail, fall back to 0 rather than crashing listing pages
+            if ($failClosed) {
+                throw ValidationException::withMessages([
+                    'package_id' => 'Unable to verify reseller pool usage telemetry. Please try again.',
+                ]);
+            }
+            // If CLI stats fail on UI listing pages, fall back to 0 rather than crashing
         }
 
         return [
