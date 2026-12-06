@@ -3,8 +3,8 @@
 # LiteControl CLI Command: `lc-cli backup`
 # Subcommands:
 #   create <username> [dest_dir]
-#   restore <backup_file>
-#   list [username]
+#   restore <backup_file> <target_username>
+#   list [username...]
 #   schedule <list|add|remove> [args...]
 # ==============================================================================
 
@@ -41,6 +41,43 @@ validate_username() {
     if ! [[ "${user}" =~ ^[a-z][a-z0-9_]{2,15}$ ]]; then
         emit_error "Invalid username '${user}'."
     fi
+}
+
+PROTECTED_DBS=(
+    "mysql" "information_schema" "performance_schema" "sys"
+    "litecontrol" "pdns" "roundcube"
+)
+
+is_protected_db() {
+    local db="$1"
+    local p
+    for p in "${PROTECTED_DBS[@]}"; do
+        if [[ "${db,,}" == "${p,,}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+quote_mysql_ini() {
+    local val="$1"
+    val="${val//\\/\\\\}"
+    val="${val//\"/\\\"}"
+    printf '"%s"' "${val}"
+}
+
+create_mysql_defaults_file() {
+    local cnf_dir="$1"
+    local root_pass="$2"
+    local cnf_file="${cnf_dir}/my.cnf"
+    local quoted_pass
+    quoted_pass="$(quote_mysql_ini "${root_pass}")"
+    (
+        umask 077
+        printf '[client]\nuser="root"\npassword=%s\n' "${quoted_pass}" > "${cnf_file}"
+    )
+    chmod 600 "${cnf_file}"
+    printf "%s" "${cnf_file}"
 }
 
 format_bytes() {
@@ -82,7 +119,15 @@ cmd_backup_create() {
     local archive_name="backup-${username}-${ts}.tar.gz"
     local archive_path="${dest_dir}/${archive_name}"
 
-    local tmp_dir="/tmp/lc_backup_${username}_${ts}"
+    local tmp_dir
+    tmp_dir="$(mktemp -d /tmp/lc_backup_XXXXXX)"
+    chmod 700 "${tmp_dir}"
+    local cnf_dir=""
+    cleanup_backup_create() {
+        [[ -n "${tmp_dir}" ]] && rm -rf "${tmp_dir}"
+        [[ -n "${cnf_dir}" ]] && rm -rf "${cnf_dir}"
+    }
+    trap cleanup_backup_create EXIT
     mkdir -p "${tmp_dir}/data" "${tmp_dir}/databases" "${tmp_dir}/vhosts"
 
     # 1. Copy user files (excluding backups dir)
@@ -95,35 +140,46 @@ cmd_backup_create() {
         fi
     fi
 
-    # 2. Dump user databases
+    # 2. Dump user databases (exact <username>_ prefix, credentials via 0600 defaults-extra-file)
     if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
         local root_pass
         root_pass=$(get_secret "mysql_root_password" 2>/dev/null || echo "")
         local dbs=()
         if [[ -n "${root_pass}" ]]; then
-            # Find databases starting with user_ or named user
+            cnf_dir="$(mktemp -d /tmp/lc_mycnf_XXXXXX)"
+            chmod 700 "${cnf_dir}"
+            local my_cnf
+            my_cnf="$(create_mysql_defaults_file "${cnf_dir}" "${root_pass}")"
+
             while IFS= read -r db; do
                 [[ -n "${db}" ]] || continue
+                [[ "${db}" == "${username}_"* ]] || continue
+                is_protected_db "${db}" && continue
                 dbs+=("${db}")
-            done < <(mysql -u root -p"${root_pass}" -s -N -e "SHOW DATABASES LIKE '${username}%';" 2>/dev/null || true)
-        fi
+            done < <(mysql --defaults-extra-file="${my_cnf}" -s -N -e "SHOW DATABASES;" 2>/dev/null || true)
 
-        for db in "${dbs[@]}"; do
-            mysqldump -u root -p"${root_pass}" "${db}" > "${tmp_dir}/databases/${db}.sql" 2>/dev/null || true
-        done
+            for db in "${dbs[@]}"; do
+                mysqldump --defaults-extra-file="${my_cnf}" "${db}" > "${tmp_dir}/databases/${db}.sql" 2>/dev/null || true
+            done
+        fi
     else
         echo "MOCK SQL DUMP FOR ${username}" > "${tmp_dir}/databases/${username}_db.sql"
     fi
 
-    # 3. Copy user vhost configs
-    if [[ -d "${OLS_VHOSTS_DIR}" ]]; then
-        for vh in "${OLS_VHOSTS_DIR}"/*; do
-            [[ -d "${vh}" ]] || continue
-            if grep -q "extUser[[:space:]]\+${username}" "${vh}/vhconf.conf" 2>/dev/null; then
+    # 3. Copy user vhost configs (authoritative ownership via ${LC_CONF_DIR}/vhosts/<dom>.conf)
+    local vhosts_meta_dir="${LC_CONF_DIR}/vhosts"
+    if [[ -d "${vhosts_meta_dir}" && -d "${OLS_VHOSTS_DIR}" ]]; then
+        for vh_meta in "${vhosts_meta_dir}"/*.conf; do
+            [[ -f "${vh_meta}" && ! -L "${vh_meta}" ]] || continue
+            local vh_owner=""
+            vh_owner=$(awk -F= '$1=="USERNAME"{print $2; exit}' "${vh_meta}" 2>/dev/null || true)
+            if [[ "${vh_owner}" == "${username}" ]]; then
                 local dom
-                dom="$(basename "${vh}")"
-                mkdir -p "${tmp_dir}/vhosts/${dom}"
-                cp -p "${vh}/vhconf.conf" "${tmp_dir}/vhosts/${dom}/" 2>/dev/null || true
+                dom="$(basename "${vh_meta}" .conf)"
+                if [[ -f "${OLS_VHOSTS_DIR}/${dom}/vhconf.conf" ]]; then
+                    mkdir -p "${tmp_dir}/vhosts/${dom}"
+                    cp -p "${OLS_VHOSTS_DIR}/${dom}/vhconf.conf" "${tmp_dir}/vhosts/${dom}/" 2>/dev/null || true
+                fi
             fi
         done
     fi
@@ -140,7 +196,8 @@ EOF
 
     # 5. Build tar.gz
     tar -czf "${archive_path}" -C "${tmp_dir}" .
-    rm -rf "${tmp_dir}"
+    cleanup_backup_create
+    trap - EXIT
 
     local size_bytes
     if [[ -f "${archive_path}" ]]; then
@@ -163,81 +220,48 @@ EOF
 
 cmd_backup_restore() {
     local archive_path="${1:-}"
+    local target_username="${2:-}"
     [[ -n "${archive_path}" ]] || emit_error "Missing backup archive path to restore."
+    [[ -n "${target_username}" ]] || emit_error "Missing target username for backup restore."
+    validate_username "${target_username}"
 
-    if [[ ! -f "${archive_path}" ]]; then
-        emit_error "Backup archive file '${archive_path}' does not exist."
+    local helper="${SCRIPT_DIR}/../lib/backup_helper.py"
+    if [[ ! -f "${helper}" ]]; then
+        emit_error "Backup restore helper not found."
     fi
 
-    local tmp_dir="/tmp/lc_restore_$(date +%s)"
-    mkdir -p "${tmp_dir}"
+    local out rc=0
+    out=$(python3 "${helper}" restore "${archive_path}" "${target_username}") || rc=$?
 
-    if ! tar -xzf "${archive_path}" -C "${tmp_dir}" 2>/dev/null; then
-        rm -rf "${tmp_dir}"
-        emit_error "Failed to extract backup archive '${archive_path}'. File may be corrupt."
+    if [[ "${LC_JSON_OUTPUT:-0}" == "1" ]]; then
+        printf "%s\n" "${out}"
+        return "${rc}"
     fi
 
-    local username=""
-    if [[ -f "${tmp_dir}/meta.json" ]]; then
-        username=$(grep -o '"username"[[:space:]]*:[[:space:]]*"[^"]*"' "${tmp_dir}/meta.json" | cut -d'"' -f4 || true)
+    local msg
+    msg=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("message",""))' "${out}" 2>/dev/null || printf "%s" "${out}")
+    if [[ "${rc}" -ne 0 ]]; then
+        log_error "${msg}"
+        exit 1
     fi
-
-    if [[ -z "${username}" ]]; then
-        rm -rf "${tmp_dir}"
-        emit_error "Unable to determine username from backup metadata."
-    fi
-
-    local user_home="${LC_HOME_ROOT}/${username}"
-    mkdir -p "${user_home}"
-
-    # 1. Restore files
-    if [[ -d "${tmp_dir}/data" ]]; then
-        cp -r "${tmp_dir}/data/"* "${user_home}/" 2>/dev/null || true
-        if [[ "${LC_TEST_MODE:-0}" != "1" ]] && id -u "${username}" >/dev/null 2>&1; then
-            chown -R "${username}:${username}" "${user_home}" 2>/dev/null || true
-        fi
-    fi
-
-    # 2. Restore databases
-    if [[ "${LC_TEST_MODE:-0}" != "1" && -d "${tmp_dir}/databases" ]]; then
-        local root_pass
-        root_pass=$(get_secret "mysql_root_password" 2>/dev/null || echo "")
-        for sql_file in "${tmp_dir}/databases"/*.sql; do
-            [[ -e "${sql_file}" ]] || continue
-            local db_name
-            db_name="$(basename "${sql_file}" .sql)"
-            mysql -u root -p"${root_pass}" -e "CREATE DATABASE IF NOT EXISTS \`${db_name}\`;" 2>/dev/null || true
-            mysql -u root -p"${root_pass}" "${db_name}" < "${sql_file}" 2>/dev/null || true
-        done
-    fi
-
-    # 3. Restore vhost configs
-    if [[ -d "${tmp_dir}/vhosts" ]]; then
-        for vh in "${tmp_dir}/vhosts"/*; do
-            [[ -d "${vh}" ]] || continue
-            local dom
-            dom="$(basename "${vh}")"
-            mkdir -p "${OLS_VHOSTS_DIR}/${dom}"
-            cp -p "${vh}/vhconf.conf" "${OLS_VHOSTS_DIR}/${dom}/" 2>/dev/null || true
-        done
-        ols_safe_reload || true
-    fi
-
-    rm -rf "${tmp_dir}"
-
-    local data_json
-    data_json=$(printf '{"restored":true,"username":"%s","file":"%s"}' \
-        "$(json_escape "${username}")" \
-        "$(json_escape "$(basename "${archive_path}")")")
-    emit_success "Backup restored successfully for user '${username}'." "${data_json}"
+    log_ok "${msg}"
 }
 
 cmd_backup_list() {
-    local username="${1:-}"
     local search_dirs=()
+    local usernames=()
+    local arg
+    for arg in "$@"; do
+        [[ -n "${arg}" ]] || continue
+        validate_username "${arg}"
+        usernames+=("${arg}")
+    done
 
-    if [[ -n "${username}" ]]; then
-        search_dirs=("${LC_HOME_ROOT}/${username}/backups")
+    if [[ "${#usernames[@]}" -gt 0 ]]; then
+        local u_arg
+        for u_arg in "${usernames[@]}"; do
+            search_dirs+=("${LC_HOME_ROOT}/${u_arg}/backups")
+        done
     else
         search_dirs=("${LC_HOME_ROOT}"/*/backups "${LC_CONF_DIR}/backups")
     fi
@@ -390,8 +414,8 @@ Usage: lc-cli backup <command> [arguments...]
 
 Commands:
   create   <username> [dest_dir]            Create full account backup (.tar.gz)
-  restore  <backup_file>                    Restore account files and databases
-  list     [username]                       List available backups
+  restore  <backup_file> <target_username>  Restore account files and databases
+  list     [username...]                    List available backups
   schedule <list|add|remove> [args...]      Manage automated backup cron jobs
 EOF
         ;;

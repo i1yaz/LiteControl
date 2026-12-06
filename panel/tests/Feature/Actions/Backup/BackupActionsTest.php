@@ -111,7 +111,10 @@ class BackupActionsTest extends TestCase
         $cliMock = Mockery::mock(BackupDriverInterface::class);
         $cliMock->shouldReceive('restoreBackup')
             ->once()
-            ->with(Mockery::on(fn ($arg) => $arg instanceof SystemPath && $arg->fullPath === $path->fullPath))
+            ->with(
+                Mockery::on(fn ($arg) => $arg instanceof SystemPath && $arg->fullPath === $path->fullPath),
+                'backupuser'
+            )
             ->andReturn(['status' => 'success']);
 
         $this->app->instance(BackupDriverInterface::class, $cliMock);
@@ -122,7 +125,7 @@ class BackupActionsTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $this->user->id,
             'action' => 'backup.restore',
-            'command' => "lc-cli backup restore {$path->fullPath}",
+            'command' => "lc-cli backup restore {$path->fullPath} backupuser",
         ]);
     }
 

@@ -11,7 +11,10 @@ use App\Exceptions\System\LcCliException;
 
 interface BackupDriverInterface
 {
-    public function listBackups(?string $username = null): array;
+    /**
+     * @param  string|array<int, string>|null  $username
+     */
+    public function listBackups(string|array|null $username = null): array;
 
     /**
      * @throws LcCliException
@@ -21,7 +24,7 @@ interface BackupDriverInterface
     /**
      * @throws LcCliException
      */
-    public function restoreBackup(SystemPath $SystemPath): array;
+    public function restoreBackup(SystemPath $systemPath, string $username): array;
 
     /**
      * @throws LcCliException

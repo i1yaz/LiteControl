@@ -47,8 +47,19 @@ class BackupController extends Controller
             ->latest()
             ->get();
 
-        // Also fetch filesystem backups reported by lc-cli
-        $cliBackups = $this->backupDriver->listBackups($canViewAllUsers ? null : $user->username);
+        // Also fetch filesystem backups reported by lc-cli, strictly scoped by role
+        if ($user->isAdmin()) {
+            $cliBackups = $this->backupDriver->listBackups(null);
+        } elseif ($user->isReseller()) {
+            $scopedUsernames = array_values(array_unique(array_merge(
+                [$user->username],
+                User::query()->where('reseller_id', $user->id)->pluck('username')->all()
+            )));
+            $cliBackups = $this->backupDriver->listBackups($scopedUsernames);
+        } else {
+            $ownerUsername = $user->effectiveAccountOwner()?->username ?? $user->username;
+            $cliBackups = $this->backupDriver->listBackups($ownerUsername);
+        }
 
         return Inertia::render('Backup/Index', [
             'backups' => $backups,

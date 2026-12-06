@@ -25,29 +25,33 @@ class RestoreBackupJob implements ShouldQueue
 
     public function handle(BackupDriverInterface $backupDriver): void
     {
-        if ($this->backup !== null) {
-            $owner = $this->backup->user()->first();
-            if (! $owner || ! $owner->isActive()) {
-                $this->backup->update(['status' => 'failed']);
+        if ($this->backup === null) {
+            Log::warning('Aborted backup restore job without Backup model.');
 
-                Log::warning('Aborted backup restore job for inactive owner.', [
-                    'backup_id' => $this->backup->id,
-                    'owner_id' => $this->backup->user_id,
-                    'owner_status' => $owner?->status,
-                ]);
-
-                return;
-            }
+            return;
         }
 
-        $this->backup?->update(['status' => 'provisioning']);
+        $owner = $this->backup->user()->first();
+        if (! $owner || ! $owner->isActive() || empty($owner->username)) {
+            $this->backup->update(['status' => 'failed']);
+
+            Log::warning('Aborted backup restore job for inactive or missing owner.', [
+                'backup_id' => $this->backup->id,
+                'owner_id' => $this->backup->user_id,
+                'owner_status' => $owner?->status,
+            ]);
+
+            return;
+        }
+
+        $this->backup->update(['status' => 'provisioning']);
 
         try {
-            $backupDriver->restoreBackup($this->systemPath);
-            $this->backup?->update(['status' => 'active']);
-            BackupRestored::dispatch($this->systemPath->fullPath, $this->backup?->id);
+            $backupDriver->restoreBackup($this->systemPath, $owner->username);
+            $this->backup->update(['status' => 'active']);
+            BackupRestored::dispatch($this->systemPath->fullPath, $this->backup->id);
         } catch (\Throwable $e) {
-            $this->backup?->update(['status' => 'failed']);
+            $this->backup->update(['status' => 'failed']);
             throw $e;
         }
     }

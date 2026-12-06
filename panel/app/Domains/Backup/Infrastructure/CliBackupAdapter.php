@@ -17,9 +17,19 @@ class CliBackupAdapter implements BackupDriverInterface
         protected LcCliService $lcCli
     ) {}
 
-    public function listBackups(?string $username = null): array
+    public function listBackups(string|array|null $username = null): array
     {
-        $args = ['list', ! empty($username) ? $username : ''];
+        if (is_array($username)) {
+            $usernames = array_values(array_filter($username, static fn (mixed $u): bool => is_string($u) && $u !== ''));
+            if ($usernames === []) {
+                return [];
+            }
+            $args = array_merge(['list'], $usernames);
+        } elseif (is_string($username) && $username !== '') {
+            $args = ['list', $username];
+        } else {
+            $args = ['list'];
+        }
 
         $res = $this->lcCli->run('backup', $args);
 
@@ -46,13 +56,13 @@ class CliBackupAdapter implements BackupDriverInterface
         return $res['data'] ?? [];
     }
 
-    public function restoreBackup(SystemPath $SystemPath): array
+    public function restoreBackup(SystemPath $systemPath, string $username): array
     {
-        $args = ['restore', $SystemPath->value];
+        $args = ['restore', $systemPath->value, $username];
         $res = $this->lcCli->run('backup', $args);
 
         if (($res['status'] ?? '') !== 'success') {
-            throw new LcCliException($res['message'] ?? "Failed to restore backup from '{$SystemPath->value}'.", 'backup', $args, $res);
+            throw new LcCliException($res['message'] ?? "Failed to restore backup from '{$systemPath->value}'.", 'backup', $args, $res);
         }
 
         return $res['data'] ?? [];
