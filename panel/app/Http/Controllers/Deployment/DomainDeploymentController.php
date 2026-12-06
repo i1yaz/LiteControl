@@ -361,6 +361,8 @@ class DomainDeploymentController extends Controller
 
     public function log(Domain $domain, DomainDeployment $deployment): JsonResponse
     {
+        Gate::authorize('deploy', $domain);
+
         $content = '';
         if ($deployment->log_path && File::exists($deployment->log_path)) {
             $content = File::get($deployment->log_path);

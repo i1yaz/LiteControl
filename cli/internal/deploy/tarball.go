@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -48,22 +51,104 @@ type TarballFetchOptions struct {
 	MaxCompressedBytes   int64
 	MaxDecompressedBytes int64
 	MaxFiles             int
-	StripComponents      int
-	HTTPClient           *http.Client
+	StripComponents         int
+	HTTPClient              *http.Client
+	skipURLValidationForTest bool
 }
 
-// NewHardenedTarballHTTPClient builds an HTTP client that strips the Authorization header
+var allowedTarballHosts = map[string]struct{}{
+	"api.github.com":      {},
+	"codeload.github.com": {},
+	"github.com":          {},
+	"gitlab.com":          {},
+	"bitbucket.org":       {},
+}
+
+func validateTarballURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("invalid tarball URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return nil, fmt.Errorf("tarball URL must use https scheme, got %q", u.Scheme)
+	}
+	if u.User != nil {
+		return nil, errors.New("tarball URL must not contain embedded userinfo credentials")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return nil, errors.New("tarball URL must include a hostname")
+	}
+	if _, ok := allowedTarballHosts[host]; !ok {
+		return nil, fmt.Errorf("tarball URL host %q is not in the allowed Git provider host list", host)
+	}
+	return u, nil
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+	if ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified() {
+		return true
+	}
+	// Block IPv4 carrier-grade NAT (100.64.0.0/10) as well.
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
+}
+
+// NewHardenedTarballHTTPClient builds an HTTP client that blocks private/loopback/link-local
+// IPs at dial time, enforces HTTPS on redirects, and strips the Authorization header
 // whenever a redirect crosses to a different host (e.g., api.github.com -> codeload.github.com).
 func NewHardenedTarballHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = DefaultTarballDownloadTimeout
 	}
 
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return fmt.Errorf("invalid dial address %q: %w", address, err)
+			}
+			ip := net.ParseIP(host)
+			if isBlockedIP(ip) {
+				return fmt.Errorf("refusing connection to blocked IP address %s", host)
+			}
+			return nil
+		},
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = dialer.DialContext
+
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
+			}
+			if !strings.EqualFold(req.URL.Scheme, "https") {
+				return fmt.Errorf("refusing redirect to non-https scheme %q", req.URL.Scheme)
+			}
+			if req.URL.User != nil {
+				return errors.New("refusing redirect with embedded userinfo credentials")
+			}
+			if ip := net.ParseIP(req.URL.Hostname()); ip != nil && isBlockedIP(ip) {
+				return fmt.Errorf("refusing redirect to blocked IP address %s", ip.String())
 			}
 			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 				req.Header.Del("Authorization")
@@ -80,6 +165,11 @@ func NewHardenedTarballHTTPClient(timeout time.Duration) *http.Client {
 func DownloadAndExtractTarball(ctx context.Context, opts TarballFetchOptions, logWriter io.Writer) ([]string, error) {
 	if strings.TrimSpace(opts.URL) == "" {
 		return nil, errors.New("tarball URL is required")
+	}
+	if !opts.skipURLValidationForTest {
+		if _, err := validateTarballURL(opts.URL); err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(opts.ReleaseDir) == "" {
 		return nil, errors.New("release directory is required")

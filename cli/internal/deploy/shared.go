@@ -1,13 +1,95 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+func validateSafeRelativePath(rel string, allowEmpty bool) error {
+	if rel == "" {
+		if allowEmpty {
+			return nil
+		}
+		return errors.New("relative path must not be empty")
+	}
+	if strings.ContainsRune(rel, '\x00') {
+		return fmt.Errorf("path %q contains null byte", rel)
+	}
+	if strings.Contains(rel, "\\") {
+		return fmt.Errorf("path %q must not contain backslashes", rel)
+	}
+	if strings.HasPrefix(rel, "/") || strings.HasSuffix(rel, "/") || filepath.IsAbs(rel) || hasWindowsDrivePrefix(rel) {
+		return fmt.Errorf("path %q must be a relative path without leading or trailing slashes", rel)
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("path %q contains forbidden segment %q", rel, seg)
+		}
+	}
+	return nil
+}
+
+// resolveWithinRoot validates rel as a safe relative path, resolves it under root,
+// and verifies no existing parent directory is a symlink escaping root.
+func resolveWithinRoot(root, rel string, allowEmpty bool) (string, error) {
+	if err := validateSafeRelativePath(rel, allowEmpty); err != nil {
+		return "", err
+	}
+
+	cleanRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+
+	var cleanTarget string
+	if rel == "" {
+		cleanTarget = cleanRoot
+	} else {
+		cleanTarget = filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
+	}
+
+	if !isPathWithinBase(cleanRoot, cleanTarget) {
+		return "", fmt.Errorf("path %q escapes root %q", rel, cleanRoot)
+	}
+
+	// Verify no existing parent directory component is a symlink escaping root.
+	evalRoot := cleanRoot
+	if resolved, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		evalRoot = resolved
+	}
+
+	if rel != "" {
+		parts := strings.Split(rel, "/")
+		curr := cleanRoot
+		for _, part := range parts[:len(parts)-1] {
+			curr = filepath.Join(curr, part)
+			info, err := os.Lstat(curr)
+			if err != nil {
+				if os.IsNotExist(err) {
+					break
+				}
+				return "", fmt.Errorf("lstat parent %q: %w", curr, err)
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				resolved, err := filepath.EvalSymlinks(curr)
+				if err != nil {
+					return "", fmt.Errorf("resolve parent symlink %q: %w", curr, err)
+				}
+				if !isPathWithinBase(evalRoot, resolved) {
+					return "", fmt.Errorf("parent symlink %q escapes root %q", curr, evalRoot)
+				}
+			}
+		}
+	}
+
+	return cleanTarget, nil
+}
 
 // LinkSharedPaths links spec.SharedDirs and spec.SharedFiles from
 // <domainRoot>/shared/ into releaseDir using AtomicSymlink.
@@ -30,8 +112,14 @@ func LinkSharedPaths(spec Payload, releaseDir string, uid int, gid int) error {
 }
 
 func linkSharedDir(sharedRoot, releaseDir, relDir string, uid, gid int) error {
-	sharedTarget := filepath.Join(sharedRoot, relDir)
-	releaseTarget := filepath.Join(releaseDir, relDir)
+	sharedTarget, err := resolveWithinRoot(sharedRoot, relDir, false)
+	if err != nil {
+		return err
+	}
+	releaseTarget, err := resolveWithinRoot(releaseDir, relDir, false)
+	if err != nil {
+		return err
+	}
 
 	if _, err := os.Stat(sharedTarget); os.IsNotExist(err) {
 		if info, relErr := os.Stat(releaseTarget); relErr == nil && info.IsDir() {
@@ -61,8 +149,14 @@ func linkSharedDir(sharedRoot, releaseDir, relDir string, uid, gid int) error {
 }
 
 func linkSharedFile(sharedRoot, releaseDir, relFile string, uid, gid int) error {
-	sharedFile := filepath.Join(sharedRoot, relFile)
-	releaseFile := filepath.Join(releaseDir, relFile)
+	sharedFile, err := resolveWithinRoot(sharedRoot, relFile, false)
+	if err != nil {
+		return err
+	}
+	releaseFile, err := resolveWithinRoot(releaseDir, relFile, false)
+	if err != nil {
+		return err
+	}
 
 	if _, err := os.Stat(sharedFile); os.IsNotExist(err) {
 		if err := os.MkdirAll(filepath.Dir(sharedFile), 0o755); err != nil {

@@ -169,7 +169,7 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
                 onOutput: function (string $type, string $output) use ($logPath, &$streamedStderr, $resolvedFetch): void {
                     if ($type === 'err' && $output !== '') {
                         $streamedStderr = true;
-                        $safeOutput = $resolvedFetch !== null ? $resolvedFetch->redactText($output) : $output;
+                        $safeOutput = $this->redactOutput($output, $resolvedFetch);
                         $this->appendLog($logPath, $safeOutput);
                     }
                 },
@@ -222,9 +222,7 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
 
             if ($exitCode === 2) {
                 $summary = 'HTTP health check failed (5xx); auto-rolled back to previous release.';
-                $safeStderr = $resolvedFetch !== null
-                    ? $resolvedFetch->redactText(trim($runResult['error_output']))
-                    : trim($runResult['error_output']);
+                $safeStderr = $this->redactOutput(trim($runResult['error_output']), $resolvedFetch);
 
                 if (! $streamedStderr && $safeStderr !== '') {
                     $this->appendLog($logPath, $safeStderr."\n");
@@ -241,8 +239,8 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
             }
 
             $rawError = trim($runResult['error_output'] ?: $runResult['output']);
-            if ($resolvedFetch !== null && $rawError !== '') {
-                $rawError = $resolvedFetch->redactText($rawError);
+            if ($rawError !== '') {
+                $rawError = $this->redactOutput($rawError, $resolvedFetch);
             }
 
             $errorSummary = $this->summarizeError($rawError, $exitCode);
@@ -327,9 +325,7 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
 
     private function markFailed(Throwable $e, ?string $logPath, ?ResolvedFetchPayload $resolvedFetch = null): void
     {
-        $safeMessage = $resolvedFetch !== null
-            ? $resolvedFetch->redactText($e->getMessage())
-            : $e->getMessage();
+        $safeMessage = $this->redactOutput($e->getMessage(), $resolvedFetch);
 
         if ($logPath) {
             $this->appendLog($logPath, sprintf(
@@ -368,6 +364,27 @@ class RunAtomicDeploymentJob implements ShouldBeUnique, ShouldQueue
         $lastLine = $lines !== [] ? $lines[count($lines) - 1] : $rawError;
 
         return Str::limit($lastLine, 480);
+    }
+
+    private function redactOutput(string $text, ?ResolvedFetchPayload $resolvedFetch = null): string
+    {
+        if ($text === '') {
+            return '';
+        }
+
+        if ($resolvedFetch !== null) {
+            $text = $resolvedFetch->redactText($text);
+        }
+
+        $apiToken = $this->config->api_token_encrypted;
+        if (is_string($apiToken) && $apiToken !== '') {
+            $text = str_replace($apiToken, '[REDACTED]', $text);
+        }
+
+        $text = preg_replace('/(Authorization:\s*Bearer\s+)\S+/i', '$1[REDACTED]', $text) ?? $text;
+        $text = preg_replace('/(https?:\/\/)[^\s\/@:]+:[^\s\/@]+@/i', '$1[REDACTED]@', $text) ?? $text;
+
+        return $text;
     }
 
     private function appendLog(string $logPath, string $content): void

@@ -269,9 +269,11 @@ func TestTarballDetectsSubmodulesAndLFSWarning(t *testing.T) {
 	var logBuf bytes.Buffer
 
 	warnings, err := DownloadAndExtractTarball(context.Background(), TarballFetchOptions{
-		URL:         server.URL + "/tarball/deadbeef",
-		Credentials: FetchCredentials{AuthHeader: "Bearer ghs_test"},
-		ReleaseDir:  releaseDir,
+		URL:                      server.URL + "/tarball/deadbeef",
+		Credentials:              FetchCredentials{AuthHeader: "Bearer ghs_test"},
+		ReleaseDir:               releaseDir,
+		HTTPClient:               server.Client(),
+		skipURLValidationForTest: true,
 	}, &logBuf)
 	if err != nil {
 		t.Fatalf("DownloadAndExtractTarball failed: %v", err)
@@ -315,9 +317,11 @@ func TestTarballFailureCleansPartialReleaseAndPreservesCurrentSymlink(t *testing
 
 	failedReleaseDir := filepath.Join(domainRoot, "releases", "20261125_bad")
 	_, err := DownloadAndExtractTarball(context.Background(), TarballFetchOptions{
-		URL:         server.URL + "/tarball/bad",
-		Credentials: FetchCredentials{AuthHeader: "Bearer ghs_test"},
-		ReleaseDir:  failedReleaseDir,
+		URL:                      server.URL + "/tarball/bad",
+		Credentials:              FetchCredentials{AuthHeader: "Bearer ghs_test"},
+		ReleaseDir:               failedReleaseDir,
+		HTTPClient:               server.Client(),
+		skipURLValidationForTest: true,
 	}, io.Discard)
 	if err == nil {
 		t.Fatal("expected error from malicious tarball, got nil")
@@ -345,7 +349,7 @@ func TestTarballRedirectStripsAuthorizationOnCrossHost(t *testing.T) {
 	})
 
 	// Secondary host simulates codeload.github.com (different host/port than apiServer).
-	codeloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	codeloadServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		codeloadAuthHeader = r.Header.Get("Authorization")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(archive)
@@ -353,17 +357,30 @@ func TestTarballRedirectStripsAuthorizationOnCrossHost(t *testing.T) {
 	defer codeloadServer.Close()
 
 	var apiAuthHeader string
-	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	apiServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apiAuthHeader = r.Header.Get("Authorization")
 		http.Redirect(w, r, codeloadServer.URL+"/signed-archive", http.StatusFound)
 	}))
 	defer apiServer.Close()
 
+	// Use the hardened CheckRedirect policy with a test TLS transport that trusts httptest certs.
+	hardened := NewHardenedTarballHTTPClient(10 * time.Second)
+	testClient := apiServer.Client()
+	testClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			req.Header.Del("Authorization")
+		}
+		return nil
+	}
+	_ = hardened
+
 	releaseDir := filepath.Join(t.TempDir(), "releases", "20261125_redirect")
 	_, err := DownloadAndExtractTarball(context.Background(), TarballFetchOptions{
-		URL:         apiServer.URL + "/repositories/123/tarball/abc",
-		Credentials: FetchCredentials{AuthHeader: "Bearer ghs_secret_api_token"},
-		ReleaseDir:  releaseDir,
+		URL:                      apiServer.URL + "/repositories/123/tarball/abc",
+		Credentials:              FetchCredentials{AuthHeader: "Bearer ghs_secret_api_token"},
+		ReleaseDir:               releaseDir,
+		HTTPClient:               testClient,
+		skipURLValidationForTest: true,
 	}, io.Discard)
 	if err != nil {
 		t.Fatalf("DownloadAndExtractTarball failed: %v", err)

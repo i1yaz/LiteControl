@@ -3,8 +3,10 @@ package deploy
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -34,8 +36,34 @@ func checkHealthWithBaseURL(ctx context.Context, baseURL string, domain string, 
 	if path == "" {
 		path = "/"
 	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return fmt.Errorf("invalid health check path %q: must start with a single '/'", path)
+	}
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c == '@' || c == '\\' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c < 0x20 || c == 0x7f {
+			return fmt.Errorf("invalid health check path %q: contains forbidden character", path)
+		}
+	}
+
+	rel, err := url.ParseRequestURI(path)
+	if err != nil {
+		return fmt.Errorf("invalid health check path %q: %w", path, err)
+	}
+	if rel.Scheme != "" || rel.Host != "" || rel.User != nil {
+		return fmt.Errorf("invalid health check path %q: must be a relative path without scheme, host, or userinfo", path)
+	}
+
+	base, err := url.Parse(baseURL)
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return errors.New("invalid health check base URL")
+	}
+
+	target := &url.URL{
+		Scheme:   base.Scheme,
+		Host:     base.Host,
+		Path:     rel.Path,
+		RawQuery: rel.RawQuery,
 	}
 
 	client := &http.Client{
@@ -43,9 +71,12 @@ func checkHealthWithBaseURL(ctx context.Context, baseURL string, domain string, 
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 
-	targetURL := strings.TrimRight(baseURL, "/") + path
+	targetURL := target.String()
 	var lastErr error
 
 	for attempt := 1; attempt <= retries; attempt++ {

@@ -331,7 +331,11 @@ func logStep(w io.Writer, msg string) {
 
 func ensurePublicHTMLSymlink(domainRoot, webSubpath string, uid, gid int) error {
 	publicHTMLPath := filepath.Join(domainRoot, "public_html")
-	webTarget := filepath.Join(domainRoot, "current", webSubpath)
+	currentDir := filepath.Join(domainRoot, "current")
+	webTarget, err := resolveWithinRoot(currentDir, webSubpath, true)
+	if err != nil {
+		return fmt.Errorf("invalid web_subpath %q: %w", webSubpath, err)
+	}
 
 	info, err := os.Lstat(publicHTMLPath)
 	if err == nil {
