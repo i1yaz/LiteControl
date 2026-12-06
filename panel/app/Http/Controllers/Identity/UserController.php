@@ -54,12 +54,17 @@ class UserController extends Controller
 
         $users = $usersQuery->latest()->paginate(15)->withQueryString();
 
-        // Fetch real-time disk usage via UserDriverInterface
+        // Fetch real-time disk usage via UserDriverInterface, scoped strictly to visible page users
+        $visibleUsernames = array_flip($users->pluck('username')->all());
         $cliUsers = $this->userDriver->listUsers();
         $diskUsageMap = [];
         foreach ($cliUsers as $item) {
-            $diskUsageMap[$item['username'] ?? ''] = [
-                'disk_usage_bytes' => $item['disk_usage_bytes'] ?? 0,
+            $uname = (string) ($item['username'] ?? '');
+            if ($uname === '' || ! isset($visibleUsernames[$uname])) {
+                continue;
+            }
+            $diskUsageMap[$uname] = [
+                'disk_usage_bytes' => $item['disk_usage_bytes'] ?? ($item['used_bytes'] ?? 0),
                 'disk_usage_human' => $item['disk_usage_human'] ?? '0 B',
                 'is_locked' => $item['is_locked'] ?? false,
             ];

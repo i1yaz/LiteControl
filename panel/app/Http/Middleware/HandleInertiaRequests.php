@@ -106,7 +106,7 @@ class HandleInertiaRequests extends Middleware
                 'is_mock_mode' => (bool) env('LC_DEV_MOCK', true),
                 'theme' => $activeTheme,
                 'available_themes' => $availableThemes,
-                'server_ip' => fn () => $this->resolveServerIp($request),
+                'server_ip' => fn () => $user ? $this->resolveServerIp($request) : null,
             ],
             'locale' => App::getLocale(),
             'available_locales' => collect(config('app.available_locales', []))

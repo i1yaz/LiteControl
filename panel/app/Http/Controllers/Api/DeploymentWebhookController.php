@@ -51,13 +51,22 @@ class DeploymentWebhookController extends Controller
             return response()->json(['error' => 'Atomic deployment feature is not enabled for this account.'], 403);
         }
 
-        $ref = (string) $request->input('ref', '');
+        $ref = trim((string) $request->input('ref', ''));
         $pushedBranch = str_starts_with($ref, 'refs/heads/')
             ? substr($ref, strlen('refs/heads/'))
             : $ref;
 
-        if ($pushedBranch !== '' && $pushedBranch !== $config->branch) {
+        if ($pushedBranch === '' || $pushedBranch !== $config->branch) {
             return response()->json(['skipped' => 'branch_mismatch'], 202);
+        }
+
+        $hasActiveDeployment = DomainDeployment::query()
+            ->where('domain_id', $config->domain_id)
+            ->whereIn('status', ['queued', 'running'])
+            ->exists();
+
+        if ($hasActiveDeployment) {
+            return response()->json(['skipped' => 'deployment_in_progress'], 202);
         }
 
         $deployment = DomainDeployment::create([
@@ -79,7 +88,7 @@ class DeploymentWebhookController extends Controller
     private function verifySignature(Request $request, DomainDeploymentConfig $config): bool
     {
         if (! $config->webhook_secret_encrypted) {
-            return true;
+            return false;
         }
 
         $secret = (string) $config->webhook_secret_encrypted;
