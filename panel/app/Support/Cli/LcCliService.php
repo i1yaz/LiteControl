@@ -30,14 +30,41 @@ class LcCliService
         return $this->mockMode;
     }
 
+    public static function redactArgs(string $command, array $args): array
+    {
+        $redacted = $args;
+        $sub = isset($redacted[0]) ? (string) $redacted[0] : '';
+
+        if (
+            ($command === 'user' && $sub === 'add' && array_key_exists(2, $redacted))
+            || ($command === 'db' && in_array($sub, ['create-user', 'password'], true) && array_key_exists(2, $redacted))
+        ) {
+            $redacted[2] = '[REDACTED]';
+        }
+
+        $count = count($redacted);
+        for ($i = 0; $i < $count; $i++) {
+            $val = (string) $redacted[$i];
+            if (preg_match('/^(--(?:db-)?pass(?:word)?)=.+$/i', $val, $m)) {
+                $redacted[$i] = $m[1].'=[REDACTED]';
+            } elseif (preg_match('/^--(?:db-)?pass(?:word)?$/i', $val) && $i + 1 < $count) {
+                $redacted[$i + 1] = '[REDACTED]';
+                $i++;
+            }
+        }
+
+        return $redacted;
+    }
+
     /**
      * Execute an lc-cli command with arguments and return decoded JSON response.
      *
      * @param  string  $command  E.g. 'server', 'user', 'vhost', 'php', 'tuning', 'db', 'security', 'backup', 'module'
      * @param  array  $args  Arguments passed to the command
+     * @param  string|null  $stdin  Optional stdin payload for secret delivery
      * @return array Standardized array: ['status' => 'success|error', 'message' => string, 'data' => mixed]
      */
-    public function run(string $command, array $args = []): array
+    public function run(string $command, array $args = [], ?string $stdin = null): array
     {
         if ($this->mockMode) {
             return $this->mockResponse($command, $args);
@@ -46,7 +73,11 @@ class LcCliService
         try {
             $cmd = array_merge(['sudo', $this->cliPath, '--json', $command], $args);
             $timeout = ($command === 'module' && in_array($args[0] ?? '', ['install', 'remove'], true)) ? 1800 : 300;
-            $result = Process::timeout($timeout)->run($cmd);
+            $process = Process::timeout($timeout);
+            if ($stdin !== null) {
+                $process = $process->input($stdin);
+            }
+            $result = $process->run($cmd);
 
             $output = trim($result->output());
             $decoded = json_decode($output, true);
@@ -69,7 +100,7 @@ class LcCliService
         } catch (\Throwable $e) {
             Log::error('LcCliService execution exception: '.$e->getMessage(), [
                 'command' => $command,
-                'args' => $args,
+                'args' => self::redactArgs($command, $args),
             ]);
 
             return [
@@ -130,7 +161,7 @@ class LcCliService
         } catch (\Throwable $e) {
             Log::error('LcCliService lc-mail execution exception: '.$e->getMessage(), [
                 'subcommand' => $subcommand,
-                'args' => $args,
+                'args' => self::redactArgs('mail', $args),
             ]);
 
             return [

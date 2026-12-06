@@ -5,8 +5,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+)
+
+var (
+	validEnvUserRe   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	validEnvDomainRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$`)
 )
 
 // EnvOptions holds parameters for `lc-cli deploy env`.
@@ -22,6 +28,12 @@ type EnvOptions struct {
 func ManageEnv(opts EnvOptions, stdout io.Writer) error {
 	if opts.User == "" || opts.Domain == "" {
 		return fmt.Errorf("user and domain are required")
+	}
+	if !validEnvUserRe.MatchString(opts.User) {
+		return fmt.Errorf("invalid user %q", opts.User)
+	}
+	if !validEnvDomainRe.MatchString(opts.Domain) || strings.Contains(opts.Domain, "..") {
+		return fmt.Errorf("invalid domain %q", opts.Domain)
 	}
 
 	sharedDir := filepath.Join("/home", opts.User, opts.Domain, "shared")
@@ -54,19 +66,31 @@ func ManageEnv(opts EnvOptions, stdout io.Writer) error {
 			return fmt.Errorf("lookup user %s: %w", opts.User, err)
 		}
 
-		tmpPath := filepath.Join(sharedDir, ".env.tmp")
-		if err := os.WriteFile(tmpPath, data, 0600); err != nil {
-			return fmt.Errorf("write temp env file: %w", err)
+		tmpFile, err := os.CreateTemp(sharedDir, ".env.tmp-*")
+		if err != nil {
+			return fmt.Errorf("create temp env file: %w", err)
 		}
-		if err := os.Chmod(tmpPath, 0600); err != nil {
+		tmpPath := tmpFile.Name()
+		if err := tmpFile.Chmod(0600); err != nil {
+			_ = tmpFile.Close()
 			_ = os.Remove(tmpPath)
 			return fmt.Errorf("chmod temp env file: %w", err)
 		}
 		if runtime.GOOS != "windows" && uid >= 0 && gid >= 0 {
-			if err := os.Chown(tmpPath, uid, gid); err != nil {
+			if err := tmpFile.Chown(uid, gid); err != nil {
+				_ = tmpFile.Close()
 				_ = os.Remove(tmpPath)
 				return fmt.Errorf("chown temp env file: %w", err)
 			}
+		}
+		if _, err := tmpFile.Write(data); err != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("write temp env file: %w", err)
+		}
+		if err := tmpFile.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("close temp env file: %w", err)
 		}
 		if err := os.Rename(tmpPath, envPath); err != nil {
 			_ = os.Remove(tmpPath)
@@ -80,6 +104,12 @@ func ManageEnv(opts EnvOptions, stdout io.Writer) error {
 }
 
 func validateEnvPath(sharedDir string, envPath string) error {
+	if sharedInfo, err := os.Lstat(sharedDir); err == nil {
+		if sharedInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("shared directory %s must not be a symlink", sharedDir)
+		}
+	}
+
 	info, err := os.Lstat(envPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -89,18 +119,7 @@ func validateEnvPath(sharedDir string, envPath string) error {
 	}
 
 	if info.Mode()&os.ModeSymlink != 0 {
-		sharedReal, err := filepath.EvalSymlinks(sharedDir)
-		if err != nil {
-			return fmt.Errorf("resolve shared directory: %w", err)
-		}
-		envReal, err := filepath.EvalSymlinks(envPath)
-		if err != nil {
-			return fmt.Errorf("resolve env symlink: %w", err)
-		}
-		prefix := sharedReal + string(filepath.Separator)
-		if !strings.HasPrefix(envReal, prefix) {
-			return fmt.Errorf("env path %s resolves outside shared directory %s", envReal, sharedReal)
-		}
+		return fmt.Errorf("env path %s must not be a symlink", envPath)
 	}
 
 	return nil

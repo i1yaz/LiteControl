@@ -45,6 +45,10 @@ class UpdateUserAction
         $targetRole = $currentRole;
         $targetResellerId = $user->reseller_id !== null ? (int) $user->reseller_id : null;
 
+        if ($actor instanceof User && ! $actor->isAdmin() && ! $actor->isReseller()) {
+            abort(403, 'You are not authorized to modify user accounts.');
+        }
+
         if ($actor instanceof User && $actor->isReseller()) {
             // Resellers may only update their own child end-users.
             if ($currentRole !== UserRole::User || (int) $user->reseller_id !== (int) $actor->id) {

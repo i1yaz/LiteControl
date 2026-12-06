@@ -2,6 +2,7 @@
 
 namespace App\Exceptions\System;
 
+use App\Support\Cli\LcCliService;
 use Exception;
 
 class LcCliException extends Exception
@@ -15,7 +16,7 @@ class LcCliException extends Exception
     public function __construct(string $message, string $command = '', array $args = [], ?array $response = null, int $code = 0, ?\Throwable $previous = null)
     {
         $this->command = $command;
-        $this->args = $args;
+        $this->args = LcCliService::redactArgs($command, $args);
         $this->response = $response;
 
         $formattedMessage = $message;

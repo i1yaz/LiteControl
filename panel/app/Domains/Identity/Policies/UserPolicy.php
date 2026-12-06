@@ -53,7 +53,7 @@ class UserPolicy
 
     public function update(User $actor, User $target): bool
     {
-        if ($actor->isAdmin() || (int) $actor->id === (int) $target->id) {
+        if ($actor->isAdmin()) {
             return true;
         }
 
