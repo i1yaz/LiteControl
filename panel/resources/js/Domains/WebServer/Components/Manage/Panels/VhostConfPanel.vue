@@ -11,6 +11,10 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    canManageVhostConf: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const emit = defineEmits(['close']);
@@ -59,7 +63,9 @@ const saveConf = async () => {
 };
 
 onMounted(() => {
-    loadConf();
+    if (props.canManageVhostConf) {
+        loadConf();
+    }
 });
 </script>
 
@@ -116,8 +122,13 @@ onMounted(() => {
             <div class="leading-relaxed whitespace-pre-wrap font-mono">{{ errorMsg }}</div>
         </UiAlert>
 
+        <!-- Admin-only guard -->
+        <UiAlert v-if="!canManageVhostConf" variant="warning">
+            <span>{{ __('Raw VirtualHost configuration management is restricted to administrators.') }}</span>
+        </UiAlert>
+
         <!-- Editable Directive Box -->
-        <div class="space-y-3">
+        <div v-else class="space-y-3">
             <UiTextarea
                 v-model="conf"
                 :disabled="loading || saving"

@@ -58,6 +58,10 @@ const props = defineProps({
         type: String,
         default: 'overview',
     },
+    canManageVhostConf: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const currentTab = shallowRef(props.activeTab || 'overview');
@@ -76,7 +80,15 @@ const panelComponentMap = {
 };
 
 const tabActions = computed(() => {
-    return WEBSITE_MANAGE_ACTIONS.filter(a => a.tabId === currentTab.value);
+    return WEBSITE_MANAGE_ACTIONS.filter((a) => {
+        if (a.tabId !== currentTab.value) {
+            return false;
+        }
+        if (a.id === 'vhost-conf' && !props.canManageVhostConf) {
+            return false;
+        }
+        return true;
+    });
 });
 
 const selectTab = (tabId) => {
@@ -298,6 +310,7 @@ onMounted(() => {
                             :domain="domain"
                             :action-props="activeAction.props || {}"
                             :installed-php-versions="installedPhpVersions"
+                            :can-manage-vhost-conf="canManageVhostConf"
                             @close="closePanel"
                         />
                     </div>

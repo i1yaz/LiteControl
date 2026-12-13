@@ -107,7 +107,9 @@ class DomainManageAndOperationsTest extends TestCase
 
     public function test_vhost_conf_endpoint(): void
     {
-        $response = $this->actingAs($this->client)->get("/domains/{$this->domain->id}/vhost-conf");
+        $this->actingAs($this->client)->get("/domains/{$this->domain->id}/vhost-conf")->assertStatus(403);
+
+        $response = $this->actingAs($this->admin)->get("/domains/{$this->domain->id}/vhost-conf");
         $response->assertStatus(200);
         $response->assertJsonStructure(['status', 'domain', 'conf']);
     }
@@ -145,7 +147,11 @@ class DomainManageAndOperationsTest extends TestCase
 
     public function test_save_vhost_conf_endpoint(): void
     {
-        $response = $this->actingAs($this->client)->postJson("/domains/{$this->domain->id}/vhost-conf", [
+        $this->actingAs($this->client)->postJson("/domains/{$this->domain->id}/vhost-conf", [
+            'conf' => "docRoot /home/client1/example.com/public_html\nvhDomain example.com\n",
+        ])->assertStatus(403);
+
+        $response = $this->actingAs($this->admin)->postJson("/domains/{$this->domain->id}/vhost-conf", [
             'conf' => "docRoot /home/client1/example.com/public_html\nvhDomain example.com\n",
         ]);
 
@@ -156,7 +162,7 @@ class DomainManageAndOperationsTest extends TestCase
         ]);
 
         $this->assertDatabaseHas('audit_logs', [
-            'user_id' => $this->client->id,
+            'user_id' => $this->admin->id,
             'action' => 'domain.vhost_conf_update',
         ]);
     }

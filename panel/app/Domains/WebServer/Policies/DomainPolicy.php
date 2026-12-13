@@ -41,4 +41,9 @@ class DomainPolicy extends OwnedResourcePolicy
     {
         return $this->allowsChildAction($user, $domain, ResellerPermission::DomainsDeploy, TeamPermission::DeploymentsManage);
     }
+
+    public function manageVhostConf(User $user, Domain $domain): bool
+    {
+        return $user->isAdmin();
+    }
 }

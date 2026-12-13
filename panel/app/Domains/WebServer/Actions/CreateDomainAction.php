@@ -12,11 +12,13 @@ use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Jobs\IssueSslJob;
 use App\Domains\WebServer\Models\Domain;
+use App\Domains\WebServer\ValueObjects\PublicPath;
 use App\Exceptions\System\LcCliException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use RuntimeException;
 
 class CreateDomainAction
@@ -57,7 +59,18 @@ class CreateDomainAction
 
         $domainName = strtolower(trim($data['domain']));
         $phpVersion = $data['php_version'] ?? '83';
-        $publicSubpath = trim($data['public_path'] ?? '', " /\t\n\r\0\x0B");
+
+        try {
+            $publicPath = PublicPath::fromNullable(
+                isset($data['public_path']) ? (string) $data['public_path'] : null
+            );
+            $publicSubpath = $publicPath->value();
+            $docRoot = $publicPath->resolveDocRoot($user->username, $domainName);
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages([
+                'public_path' => $e->getMessage(),
+            ]);
+        }
 
         $parentDomain = ! empty($data['parent_domain_id'])
             ? Domain::find($data['parent_domain_id'])
@@ -68,10 +81,6 @@ class CreateDomainAction
                 'parent_domain_id' => 'Selected parent domain does not belong to the target owner.',
             ]);
         }
-
-        // Base directory is /home/<username>/<domain>/public_html
-        $baseDocRoot = "/home/{$user->username}/{$domainName}/public_html";
-        $docRoot = ! empty($publicSubpath) ? "{$baseDocRoot}/{$publicSubpath}" : $baseDocRoot;
 
         // Auto-assign type: subdomain if parent exists, otherwise primary (or explicit type)
         $parentDomainId = $parentDomain?->id;

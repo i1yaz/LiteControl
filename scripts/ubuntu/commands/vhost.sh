@@ -45,6 +45,55 @@ validate_domain() {
     fi
 }
 
+validate_docroot() {
+    local doc_root="$1"
+    local user="$2"
+    local domain="$3"
+
+    if [[ -z "${doc_root}" ]]; then
+        emit_error "Document root cannot be empty."
+    fi
+
+    if [[ "${doc_root}" == *$'\n'* || "${doc_root}" == *$'\r'* || "${doc_root}" =~ [[:cntrl:]] ]]; then
+        emit_error "Invalid document root: control characters or newlines are not allowed."
+    fi
+
+    if [[ "${doc_root}" =~ [\\\|\&\`\$\;] ]]; then
+        emit_error "Invalid document root: disallowed metacharacters detected."
+    fi
+
+    local expected_base
+    if [[ -n "${user}" ]]; then
+        expected_base="${LC_HOME_ROOT}/${user}/${domain}/public_html"
+        if [[ "${doc_root}" != "${expected_base}" && "${doc_root}" != "${expected_base}/"* ]]; then
+            emit_error "Invalid document root '${doc_root}': must be under '${expected_base}'."
+        fi
+    else
+        if ! [[ "${doc_root}" =~ ^${LC_HOME_ROOT}/[a-zA-Z0-9._-]+/${domain}/public_html(/.*)?$ ]]; then
+            emit_error "Invalid document root '${doc_root}': must be under '${LC_HOME_ROOT}/<user>/${domain}/public_html'."
+        fi
+        expected_base="${doc_root%%/public_html*}/public_html"
+    fi
+
+    local rel="${doc_root#"${expected_base}"}"
+    rel="${rel#/}"
+    if [[ -n "${rel}" ]]; then
+        if [[ "${rel}" == *"/" ]]; then
+            emit_error "Invalid document root: trailing slash is not allowed."
+        fi
+        local IFS='/'
+        local seg
+        for seg in ${rel}; do
+            if [[ -z "${seg}" || "${seg}" == "." || "${seg}" == ".." ]]; then
+                emit_error "Invalid document root: traversal or empty path segments are not allowed."
+            fi
+            if ! [[ "${seg}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                emit_error "Invalid document root segment '${seg}'."
+            fi
+        done
+    fi
+}
+
 normalize_php_ver() {
     local raw="${1:-83}"
     raw="${raw#lsphp}"
@@ -90,6 +139,7 @@ cmd_vhost_add() {
         domain_dir_existed=true
     fi
     local doc_root="${custom_docroot:-${domain_dir}/public_html}"
+    validate_docroot "${doc_root}" "${user}" "${domain}"
     local log_dir="${domain_dir}/logs"
     local vh_dir="${OLS_VHOSTS_DIR}/${domain}"
     local vh_conf="${vh_dir}/vhconf.conf"
@@ -149,18 +199,43 @@ EOF
     local ssl_key="${LC_SSL_DIR}/privkey.pem"
     local ssl_cert="${LC_SSL_DIR}/fullchain.pem"
 
-    sed -e "s|__DOC_ROOT__|${doc_root}|g" \
-        -e "s|__DOMAIN__|${domain}|g" \
-        -e "s|__ADMIN_EMAIL__|admin@${domain}|g" \
-        -e "s|__VH_LOG_DIR__|${log_dir}|g" \
-        -e "s|__PHP_HANDLER__|${vh_safe_name}_php|g" \
-        -e "s|__VH_NAME__|${vh_safe_name}|g" \
-        -e "s|__PHP_VERSION__|lsphp${php_ver}|g" \
-        -e "s|__SYS_USER__|${user}|g" \
-        -e "s|__SYS_GROUP__|${user}|g" \
-        -e "s|__SSL_KEY__|${ssl_key}|g" \
-        -e "s|__SSL_CERT__|${ssl_cert}|g" \
-        "${tpl_file}" > "${vh_conf}"
+    TPL_DOC_ROOT="${doc_root}" \
+    TPL_DOMAIN="${domain}" \
+    TPL_ADMIN_EMAIL="admin@${domain}" \
+    TPL_VH_LOG_DIR="${log_dir}" \
+    TPL_PHP_HANDLER="${vh_safe_name}_php" \
+    TPL_VH_NAME="${vh_safe_name}" \
+    TPL_PHP_VERSION="lsphp${php_ver}" \
+    TPL_SYS_USER="${user}" \
+    TPL_SYS_GROUP="${user}" \
+    TPL_SSL_KEY="${ssl_key}" \
+    TPL_SSL_CERT="${ssl_cert}" \
+    awk '
+        function replace_all(str, needle, repl,    out, pos, nlen) {
+            out = ""
+            nlen = length(needle)
+            while ((pos = index(str, needle)) > 0) {
+                out = out substr(str, 1, pos - 1) repl
+                str = substr(str, pos + nlen)
+            }
+            return out str
+        }
+        {
+            line = $0
+            line = replace_all(line, "__DOC_ROOT__", ENVIRON["TPL_DOC_ROOT"])
+            line = replace_all(line, "__DOMAIN__", ENVIRON["TPL_DOMAIN"])
+            line = replace_all(line, "__ADMIN_EMAIL__", ENVIRON["TPL_ADMIN_EMAIL"])
+            line = replace_all(line, "__VH_LOG_DIR__", ENVIRON["TPL_VH_LOG_DIR"])
+            line = replace_all(line, "__PHP_HANDLER__", ENVIRON["TPL_PHP_HANDLER"])
+            line = replace_all(line, "__VH_NAME__", ENVIRON["TPL_VH_NAME"])
+            line = replace_all(line, "__PHP_VERSION__", ENVIRON["TPL_PHP_VERSION"])
+            line = replace_all(line, "__SYS_USER__", ENVIRON["TPL_SYS_USER"])
+            line = replace_all(line, "__SYS_GROUP__", ENVIRON["TPL_SYS_GROUP"])
+            line = replace_all(line, "__SSL_KEY__", ENVIRON["TPL_SSL_KEY"])
+            line = replace_all(line, "__SSL_CERT__", ENVIRON["TPL_SSL_CERT"])
+            print line
+        }
+    ' "${tpl_file}" > "${vh_conf}"
 
     # Update httpd_config.conf with atomic rollback safety
     ols_backup_config
@@ -394,6 +469,8 @@ cmd_vhost_docroot() {
         user=$(awk -F= '/^USERNAME=/{print $2}' "${VHOSTS_META_DIR}/${domain}.conf")
     fi
 
+    validate_docroot "${new_docroot}" "${user}" "${domain}"
+
     mkdir -p "${new_docroot}"
 
     if [[ -n "${user}" && "${LC_TEST_MODE:-0}" != "1" ]]; then
@@ -410,7 +487,13 @@ cmd_vhost_docroot() {
     fi
 
     cp "${vh_conf}" "${vh_conf}.bak"
-    sed -i -E "s|^docRoot[[:space:]]+.*|docRoot                   ${new_docroot}|g" "${vh_conf}"
+    NEW_DOC_ROOT="${new_docroot}" awk '
+        /^[[:space:]]*docRoot[[:space:]]+/ {
+            print "docRoot                   " ENVIRON["NEW_DOC_ROOT"]
+            next
+        }
+        { print }
+    ' "${vh_conf}" > "${vh_conf}.tmp" && mv "${vh_conf}.tmp" "${vh_conf}"
 
     if ! ols_safe_reload; then
         mv "${vh_conf}.bak" "${vh_conf}"
@@ -420,7 +503,14 @@ cmd_vhost_docroot() {
     rm -f "${vh_conf}.bak"
 
     if [[ -f "${VHOSTS_META_DIR}/${domain}.conf" ]]; then
-        sed -i "s|^DOC_ROOT=.*|DOC_ROOT=${new_docroot}|" "${VHOSTS_META_DIR}/${domain}.conf"
+        NEW_DOC_ROOT="${new_docroot}" awk '
+            /^DOC_ROOT=/ {
+                print "DOC_ROOT=" ENVIRON["NEW_DOC_ROOT"]
+                next
+            }
+            { print }
+        ' "${VHOSTS_META_DIR}/${domain}.conf" > "${VHOSTS_META_DIR}/${domain}.conf.tmp" \
+            && mv "${VHOSTS_META_DIR}/${domain}.conf.tmp" "${VHOSTS_META_DIR}/${domain}.conf"
     fi
 
     local data_json
@@ -590,26 +680,46 @@ cmd_vhost_conf_set() {
     validate_domain "${domain}"
     domain="${domain,,}"
 
-    local vh_conf="${OLS_VHOSTS_DIR}/${domain}/vhconf.conf"
+    local vh_dir="${OLS_VHOSTS_DIR}/${domain}"
+    local vh_conf="${vh_dir}/vhconf.conf"
+    if [[ -L "${vh_dir}" || -L "${vh_conf}" ]]; then
+        emit_error "Refusing to modify symlinked VirtualHost configuration for '${domain}'."
+    fi
     if [[ ! -f "${vh_conf}" ]]; then
         emit_error "VirtualHost configuration for '${domain}' does not exist."
     fi
 
-    # Read new content either from base64 argument or stdin
-    local new_content=""
+    # Stage decoded payload to a temp file so NUL bytes are preserved and detectable
+    local tmp_conf
+    tmp_conf=$(mktemp "${vh_dir}/.vhconf.staging.XXXXXX")
+    # shellcheck disable=SC2064
+    trap "rm -f '${tmp_conf}'" EXIT
+
     if [[ -n "${b64_content}" ]]; then
-        new_content=$(echo "${b64_content}" | base64 -d 2>/dev/null || true)
+        if ! printf "%s" "${b64_content}" | base64 -d > "${tmp_conf}" 2>/dev/null; then
+            emit_error "Invalid base64 configuration payload."
+        fi
     elif [[ ! -t 0 ]]; then
-        new_content=$(cat)
+        cat > "${tmp_conf}"
     fi
 
-    if [[ -z "${new_content}" ]]; then
+    if [[ ! -s "${tmp_conf}" ]]; then
         emit_error "No configuration content provided."
+    fi
+
+    # Reject NUL bytes in decoded configuration
+    if ! LC_ALL=C tr -d '\0' < "${tmp_conf}" | cmp -s - "${tmp_conf}"; then
+        emit_error "Configuration content must not contain NUL bytes."
+    fi
+
+    # Ensure trailing newline
+    if [[ "$(tail -c 1 "${tmp_conf}" | wc -l)" -eq 0 ]]; then
+        printf "\n" >> "${tmp_conf}"
     fi
 
     # Create backup for atomic test & rollback
     cp -a "${vh_conf}" "${vh_conf}.bak"
-    printf "%s\n" "${new_content}" > "${vh_conf}"
+    cp "${tmp_conf}" "${vh_conf}"
 
     # Syntax test using OpenLiteSpeed binary
     local test_output=""

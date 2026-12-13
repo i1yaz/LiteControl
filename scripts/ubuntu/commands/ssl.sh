@@ -42,7 +42,7 @@ emit_success() {
 
 validate_domain() {
     local d="$1"
-    if ! [[ "${d}" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; then
+    if ! [[ "${d}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$ ]]; then
         emit_error "Invalid domain name '${d}'."
     fi
 }

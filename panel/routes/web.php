@@ -77,8 +77,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/domains/{domain}/aliases', [DomainController::class, 'storeAlias'])->middleware(['can:update,domain', 'feature:domains,domain'])->name('domains.aliases.store');
     Route::delete('/domains/{domain}/aliases/{alias}', [DomainController::class, 'destroyAlias'])->middleware(['can:update,domain', 'feature:domains,domain'])->scopeBindings()->name('domains.aliases.destroy');
     Route::get('/domains/{domain}/logs', [DomainController::class, 'logs'])->middleware(['can:view,domain', 'feature:domains,domain'])->name('domains.logs');
-    Route::get('/domains/{domain}/vhost-conf', [DomainController::class, 'vhostConf'])->middleware(['can:view,domain', 'feature:domains,domain'])->name('domains.vhost-conf');
-    Route::post('/domains/{domain}/vhost-conf', [DomainController::class, 'saveVhostConf'])->middleware(['can:update,domain', 'feature:domains,domain'])->name('domains.vhost-conf.save');
+    Route::get('/domains/{domain}/vhost-conf', [DomainController::class, 'vhostConf'])->middleware(['can:manageVhostConf,domain', 'feature:domains,domain'])->name('domains.vhost-conf');
+    Route::post('/domains/{domain}/vhost-conf', [DomainController::class, 'saveVhostConf'])->middleware(['can:manageVhostConf,domain', 'feature:domains,domain'])->name('domains.vhost-conf.save');
     Route::get('/domains/{domain}/htaccess', [DomainController::class, 'getHtaccess'])->middleware(['can:view,domain', 'feature:domains,domain'])->name('domains.htaccess.get');
     Route::post('/domains/{domain}/htaccess', [DomainController::class, 'saveHtaccess'])->middleware(['can:update,domain', 'feature:domains,domain'])->name('domains.htaccess.save');
     Route::middleware('module:ftp')->group(function () {

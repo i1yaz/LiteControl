@@ -10,6 +10,7 @@ use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
 use App\Domains\ServerOps\Contracts\LogReaderInterface;
+use App\Domains\Shared\ValueObjects\SystemPath;
 use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Actions\AddDomainAliasAction;
 use App\Domains\WebServer\Actions\CreateDomainAction;
@@ -27,14 +28,17 @@ use App\Domains\WebServer\Actions\UpdateVhostConfAction;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use App\Domains\WebServer\Models\FtpAccount;
+use App\Domains\WebServer\Rules\ValidPublicPath;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\WebServer\StoreDomainRequest;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 class DomainController extends Controller
 {
@@ -124,12 +128,14 @@ class DomainController extends Controller
 
         $validated = $request->validate([
             'php_version' => ['nullable', 'string', 'regex:/^\d{2}$/'],
-            'public_path' => ['nullable', 'string', 'max:255'],
+            'public_path' => ['nullable', 'string', 'max:255', new ValidPublicPath],
             'ssl_enabled' => ['nullable', 'boolean'],
         ]);
 
         try {
             $res = $this->updateDomain->handle($domain, $validated, $context->actor);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return back()->with('error', 'Failed to update domain: '.$e->getMessage());
         }
@@ -249,6 +255,7 @@ class DomainController extends Controller
             'installedPhpVersions' => array_values($installedVersions),
             'activeTab' => $request->input('tab', 'overview'),
             'ownerFeatures' => $domain->user ? app(FeatureGate::class)->forUser($domain->user) : [],
+            'canManageVhostConf' => $request->user()?->isAdmin() ?? false,
         ]);
     }
 
@@ -339,10 +346,13 @@ class DomainController extends Controller
     }
 
     /**
-     * Get raw vHost conf.
+     * Get raw vHost conf (Admin-only).
      */
     public function vhostConf(Request $request, Domain $domain)
     {
+        Gate::authorize('manageVhostConf', $domain);
+        abort_unless($request->user()?->isAdmin(), 403, 'Only administrators may view raw VirtualHost configurations.');
+
         try {
             $conf = $this->vhostService->getConf($domain->domain);
             if (empty($conf)) {
@@ -360,10 +370,13 @@ class DomainController extends Controller
     }
 
     /**
-     * Save Virtual Host configuration with syntax test and rollback guard.
+     * Save Virtual Host configuration with syntax test and rollback guard (Admin-only).
      */
     public function saveVhostConf(Request $request, Domain $domain, UpdateVhostConfAction $updateVhostConfAction)
     {
+        Gate::authorize('manageVhostConf', $domain);
+        abort_unless($request->user()?->isAdmin(), 403, 'Only administrators may modify raw VirtualHost configurations.');
+
         $context = TenantContext::forOwnedResource($request->user(), $domain);
 
         $validated = $request->validate([
@@ -372,6 +385,8 @@ class DomainController extends Controller
 
         try {
             $updateVhostConfAction->handle($domain, $validated['conf'], $context->actor, $request->ip());
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
         } catch (\Throwable $e) {
             return response()->json([
                 'status' => 'error',
@@ -390,7 +405,16 @@ class DomainController extends Controller
      */
     public function getHtaccess(Request $request, Domain $domain)
     {
-        $htaccessPath = "{$domain->document_root}/.htaccess";
+        try {
+            $resolved = $this->resolveConfinedHtaccessPaths($domain);
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        $htaccessPath = $resolved['htaccess'];
         $content = file_exists($htaccessPath) ? @file_get_contents($htaccessPath) : '';
 
         return response()->json([
@@ -411,10 +435,34 @@ class DomainController extends Controller
             'content' => ['nullable', 'string'],
         ]);
 
-        $htaccessPath = "{$domain->document_root}/.htaccess";
+        try {
+            $resolved = $this->resolveConfinedHtaccessPaths($domain);
+        } catch (InvalidArgumentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
 
-        if (! file_exists($domain->document_root)) {
-            @File::makeDirectory($domain->document_root, 0755, true);
+            return back()->withErrors(['content' => $e->getMessage()])->with('error', $e->getMessage());
+        }
+
+        $docRoot = $resolved['doc_root'];
+        $htaccessPath = $resolved['htaccess'];
+
+        if (! file_exists($docRoot)) {
+            @File::makeDirectory($docRoot, 0755, true);
+        }
+
+        // Re-verify symlink safety right before writing
+        if (is_link($docRoot) || is_link($htaccessPath)) {
+            $msg = 'Refusing to write .htaccess through a symlink.';
+            if ($request->expectsJson()) {
+                return response()->json(['status' => 'error', 'message' => $msg], 422);
+            }
+
+            return back()->withErrors(['content' => $msg])->with('error', $msg);
         }
 
         $success = @file_put_contents($htaccessPath, $validated['content'] ?? '');
@@ -433,6 +481,55 @@ class DomainController extends Controller
         ]);
 
         return back()->with('success', '.htaccess rewrite rules updated successfully.');
+    }
+
+    /**
+     * Verify that $domain->document_root and its .htaccess file stay strictly inside
+     * /home/<username>/<domain> with no traversal or symlink escape.
+     *
+     * @return array{doc_root: string, htaccess: string}
+     */
+    protected function resolveConfinedHtaccessPaths(Domain $domain): array
+    {
+        $domain->loadMissing('user');
+        $username = (string) ($domain->user?->username ?? '');
+        $domainName = (string) $domain->domain;
+
+        if ($username === '' || $domainName === '' || str_contains($username, '/') || str_contains($domainName, '/') || str_contains($username, '..') || str_contains($domainName, '..')) {
+            throw new InvalidArgumentException('Invalid domain owner or domain name.');
+        }
+
+        $tenantDomainRoot = "/home/{$username}/{$domainName}";
+        if (is_link($tenantDomainRoot)) {
+            throw new InvalidArgumentException('Domain root directory must not be a symlink.');
+        }
+
+        $rawDocRoot = str_replace('\\', '/', (string) $domain->document_root);
+        if ($rawDocRoot === '' || preg_match('/[\x00-\x1F\x7F]/', $rawDocRoot) === 1) {
+            throw new InvalidArgumentException('Invalid document root path.');
+        }
+
+        $normalizedDocRoot = rtrim($rawDocRoot, '/');
+        if ($normalizedDocRoot !== $tenantDomainRoot && ! str_starts_with($normalizedDocRoot, $tenantDomainRoot.'/')) {
+            throw new InvalidArgumentException('Document root escapes the allowed domain directory.');
+        }
+
+        $relativeDocRoot = $normalizedDocRoot === $tenantDomainRoot
+            ? ''
+            : substr($normalizedDocRoot, strlen($tenantDomainRoot) + 1);
+
+        // SystemPath rejects '..', NUL bytes, and symlink escapes for both existing and non-existing targets
+        $confinedDocRoot = new SystemPath($tenantDomainRoot, $relativeDocRoot);
+        $confinedHtaccess = new SystemPath($confinedDocRoot->fullPath, '.htaccess');
+
+        if (is_link($confinedDocRoot->fullPath) || is_link($confinedHtaccess->fullPath)) {
+            throw new InvalidArgumentException('Symlinked document root or .htaccess targets are not allowed.');
+        }
+
+        return [
+            'doc_root' => $confinedDocRoot->fullPath,
+            'htaccess' => $confinedHtaccess->fullPath,
+        ];
     }
 
     /**
@@ -543,7 +640,7 @@ class DomainController extends Controller
             'subdomain_prefix' => ['required', 'string', 'regex:/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/'],
             'parent_domain_id' => ['required', 'exists:domains,id'],
             'php_version' => ['nullable', 'string', 'regex:/^\d{2}$/'],
-            'public_path' => ['nullable', 'string', 'max:255', 'not_regex:/\.\./'],
+            'public_path' => ['nullable', 'string', 'max:255', new ValidPublicPath],
             'ssl_enabled' => ['nullable', 'boolean'],
         ]);
 

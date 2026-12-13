@@ -11,9 +11,11 @@ use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
+use App\Domains\WebServer\ValueObjects\PublicPath;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use RuntimeException;
 
 class CreateSubdomainAction
@@ -54,10 +56,18 @@ class CreateSubdomainAction
         );
 
         $phpVersion = $options['php_version'] ?? $parentDomain->php_version ?? '83';
-        $publicSubpath = trim($options['public_path'] ?? '', " /\t\n\r\0\x0B");
 
-        $baseDocRoot = "/home/{$owner->username}/{$subdomainFqdn}/public_html";
-        $docRoot = ! empty($publicSubpath) ? "{$baseDocRoot}/{$publicSubpath}" : $baseDocRoot;
+        try {
+            $publicPath = PublicPath::fromNullable(
+                isset($options['public_path']) ? (string) $options['public_path'] : null
+            );
+            $publicSubpath = $publicPath->value();
+            $docRoot = $publicPath->resolveDocRoot($owner->username, $subdomainFqdn);
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages([
+                'public_path' => $e->getMessage(),
+            ]);
+        }
 
         try {
             $this->vhostDriver->create(

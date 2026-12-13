@@ -7,8 +7,11 @@ use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
+use App\Domains\WebServer\ValueObjects\PublicPath;
 use App\Exceptions\System\LcCliException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use RuntimeException;
 
 class UpdateDomainAction
@@ -43,15 +46,23 @@ class UpdateDomainAction
 
         // 2. Pointing Location / Document Root switch
         if (array_key_exists('public_path', $data)) {
-            $newSubpath = trim($data['public_path'] ?? '', " /\t\n\r\0\x0B");
-            $baseDocRoot = "/home/{$user->username}/{$domain->domain}/public_html";
-            $newDocRoot = ! empty($newSubpath) ? "{$baseDocRoot}/{$newSubpath}" : $baseDocRoot;
+            try {
+                $publicPath = PublicPath::fromNullable(
+                    isset($data['public_path']) ? (string) $data['public_path'] : null
+                );
+                $newSubpath = $publicPath->value();
+                $newDocRoot = $publicPath->resolveDocRoot($user->username, $domain->domain);
+            } catch (InvalidArgumentException $e) {
+                throw ValidationException::withMessages([
+                    'public_path' => $e->getMessage(),
+                ]);
+            }
 
             if ($newDocRoot !== $domain->document_root) {
                 try {
                     $this->vhostDriver->setDocRoot($domain->domain, $newDocRoot);
                     $domain->document_root = $newDocRoot;
-                    $domain->public_path = $newSubpath ?: null;
+                    $domain->public_path = $newSubpath;
                 } catch (LcCliException $e) {
                     throw new RuntimeException($e->getMessage(), previous: $e);
                 }
