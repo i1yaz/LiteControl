@@ -9,6 +9,7 @@ import UiButton from '@shared/Ui/UiButton.vue';
 const props = defineProps({
     standardPorts: Array,
     activeRules: Array,
+    managedRules: Array,
 });
 
 const isPortOpen = (port) => {
@@ -18,21 +19,33 @@ const isPortOpen = (port) => {
     });
 };
 
+const findManagedRule = (item) => {
+    return (props.managedRules || []).find((r) => {
+        return String(r.port) === String(item.port)
+            && String(r.protocol || 'tcp').toLowerCase() === String(item.protocol || 'tcp').toLowerCase()
+            && String(r.action || '').toLowerCase() === 'allow';
+    }) || null;
+};
+
 const togglePort = async (item) => {
     const open = isPortOpen(item.port);
     if (open) {
+        const managedRule = findManagedRule(item);
+        if (!managedRule?.id) {
+            return;
+        }
         if (await confirmDialog({
             title: 'Close Port',
             message: `Close port ${item.port} (${item.name})?`,
             confirmText: 'Close Port',
             variant: 'danger',
         })) {
-            router.delete(`/security/ufw/rules/${item.port}`);
+            router.delete(`/security/ufw/rules/${managedRule.id}`);
         }
     } else {
         router.post('/security/ufw/rules', {
             name: item.name,
-            port: item.port,
+            port: Number(item.port),
             protocol: item.protocol,
             action: 'allow',
             source_ip: null,
@@ -82,6 +95,7 @@ const togglePort = async (item) => {
                     <UiButton
                         size="sm"
                         :variant="isPortOpen(p.port) ? 'danger-soft' : 'primary'"
+                        :disabled="isPortOpen(p.port) && !findManagedRule(p)"
                         @click="togglePort(p)"
                     >
                         {{ isPortOpen(p.port) ? 'Close Port' : 'Open Port' }}

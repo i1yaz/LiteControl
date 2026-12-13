@@ -309,7 +309,9 @@ Route::middleware(['auth', 'active'])->group(function () {
         // Security (Admin Only)
         Route::get('/security/ufw', [SecurityController::class, 'ufw'])->name('security.ufw');
         Route::post('/security/ufw/rules', [SecurityController::class, 'storeUfwRule'])->name('security.ufw.store');
-        Route::delete('/security/ufw/rules/{rule}', [SecurityController::class, 'deleteUfwRule'])->name('security.ufw.destroy');
+        Route::delete('/security/ufw/rules/{rule}', [SecurityController::class, 'deleteUfwRule'])
+            ->whereNumber('rule')
+            ->name('security.ufw.destroy');
         Route::get('/security/port', [SecurityController::class, 'portFirewall'])->name('security.port');
         Route::get('/security/panel-port', [SecurityController::class, 'panelPort'])->name('security.panel-port');
         Route::post('/security/panel-port', [SecurityController::class, 'updatePanelPort'])->name('security.panel-port.update');

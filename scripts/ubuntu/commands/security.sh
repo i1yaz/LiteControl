@@ -18,6 +18,10 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 
 UFW_MOCK_RULES="${LC_CONF_DIR}/mock_ufw_rules.conf"
 SSHD_CONFIG_FILE="${SSHD_CONFIG_FILE:-/etc/ssh/sshd_config}"
+UFW_BIN="${UFW_BIN:-ufw}"
+SS_BIN="${SS_BIN:-ss}"
+SSHD_BIN="${SSHD_BIN:-sshd}"
+SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 
 emit_error() {
     local msg="$1"
@@ -45,6 +49,134 @@ validate_port() {
     local max="${3:-65535}"
     if ! [[ "${p}" =~ ^[0-9]+$ ]] || [[ "${p}" -lt "${min}" ]] || [[ "${p}" -gt "${max}" ]]; then
         emit_error "Invalid port '${p}'. Must be between ${min} and ${max}."
+    fi
+}
+
+validate_protocol() {
+    local proto="$1"
+    case "${proto}" in
+        tcp|udp)
+            return 0
+            ;;
+        *)
+            emit_error "Invalid protocol '${proto}'. Allowed protocols: tcp, udp."
+            ;;
+    esac
+}
+
+is_valid_ipv4() {
+    local ip="$1"
+    local IFS='.'
+    local -a octets
+    [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    read -r -a octets <<< "${ip}"
+    [[ "${#octets[@]}" -eq 4 ]] || return 1
+    local o
+    for o in "${octets[@]}"; do
+        [[ "${o}" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+        (( 10#${o} >= 0 && 10#${o} <= 255 )) || return 1
+    done
+    return 0
+}
+
+is_valid_ipv6() {
+    local ip="$1"
+    [[ "${ip}" == *:* ]] || return 1
+    [[ "${ip}" =~ ^[0-9a-fA-F:]+$ ]] || return 1
+    if command -v php >/dev/null 2>&1; then
+        php -r 'exit(filter_var($argv[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? 0 : 1);' -- "${ip}" >/dev/null 2>&1
+        return $?
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import ipaddress, sys; ipaddress.IPv6Address(sys.argv[1])' "${ip}" >/dev/null 2>&1
+        return $?
+    fi
+    [[ "${ip}" != *:::* ]] || return 1
+    local without_dc="${ip/::/}"
+    [[ "${without_dc}" != *::* ]] || return 1
+    return 0
+}
+
+validate_source_ip() {
+    local src="$1"
+    if [[ -z "${src}" ]] || [[ "${src}" == -* ]] || [[ "${src,,}" == "any" ]] || [[ "${src}" =~ [[:space:][:cntrl:]] ]] || ! [[ "${src}" =~ ^[0-9a-fA-F.:/]+$ ]]; then
+        emit_error "Invalid source IP/CIDR '${src}'."
+    fi
+
+    if [[ "${src}" == */* ]]; then
+        local ip="${src%%/*}"
+        local prefix="${src#*/}"
+        if [[ "${prefix}" == */* ]] || ! [[ "${prefix}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            emit_error "Invalid source CIDR '${src}'."
+        fi
+        if is_valid_ipv4 "${ip}"; then
+            if (( 10#${prefix} < 0 || 10#${prefix} > 32 )); then
+                emit_error "Invalid IPv4 CIDR prefix in '${src}'. Must be between 0 and 32."
+            fi
+            return 0
+        elif is_valid_ipv6 "${ip}"; then
+            if (( 10#${prefix} < 0 || 10#${prefix} > 128 )); then
+                emit_error "Invalid IPv6 CIDR prefix in '${src}'. Must be between 0 and 128."
+            fi
+            return 0
+        else
+            emit_error "Invalid source IP/CIDR '${src}'."
+        fi
+    else
+        if is_valid_ipv4 "${src}" || is_valid_ipv6 "${src}"; then
+            return 0
+        fi
+        emit_error "Invalid source IP '${src}'."
+    fi
+}
+
+check_port_available() {
+    local port="$1"
+    local allowed_service="${2:-}"
+
+    if [[ "${LC_TEST_MODE:-0}" == "1" && "${LC_FORCE_PORT_CHECK:-0}" != "1" ]]; then
+        return 0
+    fi
+
+    if ! command -v "${SS_BIN}" >/dev/null 2>&1 && [[ ! -x "${SS_BIN}" ]]; then
+        return 0
+    fi
+
+    local listeners
+    listeners=$("${SS_BIN}" -tulnp 2>/dev/null || "${SS_BIN}" -tuln 2>/dev/null || true)
+    local matching
+    matching=$(printf '%s\n' "${listeners}" | grep -E "(:|])${port}([[:space:]]|$)" || true)
+    if [[ -n "${matching}" ]]; then
+        if [[ -n "${allowed_service}" ]] && ! printf '%s\n' "${matching}" | grep -vq "\"${allowed_service}\""; then
+            return 0
+        fi
+        emit_error "Port ${port} is already in use by another service. Choose an unused port."
+    fi
+}
+
+is_ufw_active() {
+    if [[ "${LC_TEST_MODE:-0}" == "1" && "${LC_FORCE_UFW_CHECK:-0}" != "1" ]]; then
+        return 1
+    fi
+    if ! command -v "${UFW_BIN}" >/dev/null 2>&1 && [[ ! -x "${UFW_BIN}" ]]; then
+        return 1
+    fi
+    "${UFW_BIN}" status 2>/dev/null | grep -q "Status: active"
+}
+
+ensure_ufw_port_allowed() {
+    local port="$1"
+    local comment="$2"
+
+    if ! is_ufw_active; then
+        return 0
+    fi
+
+    if ! "${UFW_BIN}" allow "${port}/tcp" comment "${comment}" >/dev/null 2>&1; then
+        emit_error "Failed to allow port ${port}/tcp in UFW. Aborting port change to prevent lockout."
+    fi
+
+    if ! "${UFW_BIN}" status 2>/dev/null | grep -qE "(^|[[:space:]])${port}(/tcp)?[[:space:]]+ALLOW"; then
+        emit_error "Could not verify UFW allow rule for port ${port}/tcp. Aborting port change to prevent lockout."
     fi
 }
 
@@ -119,13 +251,16 @@ cmd_ufw_status() {
 }
 
 cmd_ufw_allow() {
-    local port="$1"
+    local port="${1:-}"
     local proto="${2:-tcp}"
     local source_ip="${3:-}"
     local comment="${4:-}"
 
-    if [[ "${port}" =~ ^[0-9]+$ ]]; then
-        validate_port "${port}" 1 65535
+    [[ -n "${port}" ]] || emit_error "Missing firewall port."
+    validate_port "${port}" 1 65535
+    validate_protocol "${proto}"
+    if [[ -n "${source_ip}" ]]; then
+        validate_source_ip "${source_ip}"
     fi
 
     if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
@@ -137,9 +272,9 @@ cmd_ufw_allow() {
             comment_args=(comment "${comment}")
         fi
         if [[ -n "${source_ip}" ]]; then
-            ufw allow from "${source_ip}" to any port "${port}" proto "${proto}" "${comment_args[@]}"
+            "${UFW_BIN}" allow from "${source_ip}" to any port "${port}" proto "${proto}" "${comment_args[@]}"
         else
-            ufw allow "${port}/${proto}" "${comment_args[@]}"
+            "${UFW_BIN}" allow "${port}/${proto}" "${comment_args[@]}"
         fi
     fi
 
@@ -152,13 +287,16 @@ cmd_ufw_allow() {
 }
 
 cmd_ufw_deny() {
-    local port="$1"
+    local port="${1:-}"
     local proto="${2:-tcp}"
     local source_ip="${3:-}"
     local comment="${4:-}"
 
-    if [[ "${port}" =~ ^[0-9]+$ ]]; then
-        validate_port "${port}" 1 65535
+    [[ -n "${port}" ]] || emit_error "Missing firewall port."
+    validate_port "${port}" 1 65535
+    validate_protocol "${proto}"
+    if [[ -n "${source_ip}" ]]; then
+        validate_source_ip "${source_ip}"
     fi
 
     if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
@@ -170,9 +308,9 @@ cmd_ufw_deny() {
             comment_args=(comment "${comment}")
         fi
         if [[ -n "${source_ip}" ]]; then
-            ufw deny from "${source_ip}" to any port "${port}" proto "${proto}" "${comment_args[@]}"
+            "${UFW_BIN}" deny from "${source_ip}" to any port "${port}" proto "${proto}" "${comment_args[@]}"
         else
-            ufw deny "${port}/${proto}" "${comment_args[@]}"
+            "${UFW_BIN}" deny "${port}/${proto}" "${comment_args[@]}"
         fi
     fi
 
@@ -185,25 +323,72 @@ cmd_ufw_deny() {
 }
 
 cmd_ufw_delete() {
-    local spec="$1"
+    local spec="${1:-}"
+
+    if [[ -z "${spec}" ]] \
+        || [[ "${spec}" == -* ]] \
+        || [[ "${spec}" == *..* ]] \
+        || [[ "${spec}" =~ [[:space:][:cntrl:]] ]] \
+        || ! [[ "${spec}" =~ ^[0-9a-zA-Z.:/@]+$ ]]; then
+        emit_error "Invalid firewall rule specification."
+    fi
+
+    local mode=""
+    local del_port=""
+    local del_proto=""
+    local del_src=""
+
+    if [[ "${spec}" =~ ^[1-9][0-9]*$ ]]; then
+        mode="number"
+    elif [[ "${spec}" =~ ^([0-9]+)/(tcp|udp)$ ]]; then
+        mode="port_proto"
+        del_port="${BASH_REMATCH[1]}"
+        del_proto="${BASH_REMATCH[2]}"
+        validate_port "${del_port}" 1 65535
+    elif [[ "${spec}" =~ ^([0-9]+)/(tcp|udp)@(.+)$ ]]; then
+        mode="port_proto_src"
+        del_port="${BASH_REMATCH[1]}"
+        del_proto="${BASH_REMATCH[2]}"
+        del_src="${BASH_REMATCH[3]}"
+        validate_port "${del_port}" 1 65535
+        validate_source_ip "${del_src}"
+    else
+        emit_error "Invalid firewall rule specification '${spec}'."
+    fi
 
     if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
         if [[ -f "${UFW_MOCK_RULES}" ]]; then
-            if [[ "${spec}" =~ ^[0-9]+$ ]]; then
-                sed -i "${spec}d" "${UFW_MOCK_RULES}" 2>/dev/null || true
-            else
-                sed -i "\|${spec}|d" "${UFW_MOCK_RULES}" 2>/dev/null || true
-            fi
+            local tmp_rules="${UFW_MOCK_RULES}.tmp.$$"
+            case "${mode}" in
+                number)
+                    LC_DEL_LINE="${spec}" awk 'NR != ENVIRON["LC_DEL_LINE"] + 0 { print }' "${UFW_MOCK_RULES}" > "${tmp_rules}"
+                    ;;
+                port_proto)
+                    LC_DEL_KEY="${del_port}/${del_proto}" awk -F'|' '$1 != ENVIRON["LC_DEL_KEY"] { print }' "${UFW_MOCK_RULES}" > "${tmp_rules}"
+                    ;;
+                port_proto_src)
+                    LC_DEL_KEY="${del_port}/${del_proto}" LC_DEL_SRC="${del_src}" awk -F'|' '!($1 == ENVIRON["LC_DEL_KEY"] && $3 == ENVIRON["LC_DEL_SRC"]) { print }' "${UFW_MOCK_RULES}" > "${tmp_rules}"
+                    ;;
+            esac
+            mv -f "${tmp_rules}" "${UFW_MOCK_RULES}"
         fi
     else
-        if [[ "${spec}" =~ ^[0-9]+$ ]]; then
-            echo "y" | ufw delete "${spec}"
-        else
-            ufw delete allow "${spec}" 2>/dev/null || ufw delete deny "${spec}" 2>/dev/null || ufw delete "${spec}"
-        fi
+        case "${mode}" in
+            number)
+                echo "y" | "${UFW_BIN}" delete "${spec}"
+                ;;
+            port_proto)
+                "${UFW_BIN}" delete allow "${del_port}/${del_proto}" 2>/dev/null \
+                    || "${UFW_BIN}" delete deny "${del_port}/${del_proto}" 2>/dev/null
+                ;;
+            port_proto_src)
+                "${UFW_BIN}" delete allow from "${del_src}" to any port "${del_port}" proto "${del_proto}" 2>/dev/null \
+                    || "${UFW_BIN}" delete deny from "${del_src}" to any port "${del_port}" proto "${del_proto}" 2>/dev/null
+                ;;
+        esac
     fi
 
-    emit_success "Firewall rule '${spec}' deleted successfully." "{\"deleted\":\"${spec}\"}"
+    emit_success "Firewall rule '${spec}' deleted successfully." "{\"deleted\":\"$(json_escape "${spec}")\"}"
 }
 
 # ------------------------------------------------------------------------------
@@ -225,12 +410,13 @@ cmd_panel_port() {
         return 0
     fi
 
-    # 1. Open new port in UFW first to prevent self-lockout
-    if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
-        ufw allow "${new_port}/tcp" comment "LiteControl Panel" >/dev/null 2>&1 || true
-    fi
+    # 1. Verify target port is not already bound by another service
+    check_port_available "${new_port}" "nginx"
 
-    # 2. Update Dedicated Panel Nginx configuration
+    # 2. Open and verify new port in UFW BEFORE changing Nginx or removing old rule
+    ensure_ufw_port_allowed "${new_port}" "LiteControl Panel"
+
+    # 3. Update Dedicated Panel Nginx configuration
     if [[ -f "${PANEL_NGINX_CONF}" ]]; then
         panel_backup_config
         sed -i -E "s/(listen[[:space:]]+(\[::\]:)?)[0-9]+([[:space:]]+ssl[[:space:]]+http2;)/\1${new_port}\3/g" "${PANEL_NGINX_CONF}"
@@ -262,17 +448,19 @@ cmd_panel_port() {
         ols_safe_reload || true
     fi
 
-    # 3. Reload Panel Nginx safely with auto-rollback
+    # 4. Validate and reload Panel Nginx safely with auto-rollback (keeping old UFW rule open on failure)
     if ! panel_safe_reload; then
-        # Rollback port state and Nginx config
         panel_restore_config
         echo "${cur_port}" > "${LC_CONF_DIR}/port"
-        emit_error "Failed to reload Panel Nginx with new port ${new_port}. Rolled back to ${cur_port}."
+        if [[ -f "${LC_PANEL_DIR}/.env" ]]; then
+            sed -i -E "s|^(APP_URL=https?://[^:]+):[0-9]+|\1:${cur_port}|" "${LC_PANEL_DIR}/.env" || true
+        fi
+        emit_error "Failed to reload Panel Nginx with new port ${new_port}. Rolled back to ${cur_port}; old UFW rule kept open."
     fi
 
-    # 4. Remove old port from UFW if different from common web ports
-    if [[ "${LC_TEST_MODE:-0}" != "1" && "${cur_port}" != "80" && "${cur_port}" != "443" && "${cur_port}" != "22" ]]; then
-        ufw delete allow "${cur_port}/tcp" >/dev/null 2>&1 || true
+    # 5. Remove old port from UFW only after reload succeeds
+    if is_ufw_active && [[ "${cur_port}" != "80" && "${cur_port}" != "443" && "${cur_port}" != "22" ]]; then
+        "${UFW_BIN}" delete allow "${cur_port}/tcp" >/dev/null 2>&1 || true
     fi
 
     local data_json
@@ -301,12 +489,13 @@ cmd_ssh_port() {
         return 0
     fi
 
-    # 1. Open new SSH port in UFW first
-    if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
-        ufw allow "${new_port}/tcp" comment "SSH Port" >/dev/null 2>&1 || true
-    fi
+    # 1. Verify target port is not already bound by another service
+    check_port_available "${new_port}" "sshd"
 
-    # 2. Update sshd_config safely
+    # 2. Open and verify new SSH port in UFW BEFORE modifying sshd_config or removing old rule
+    ensure_ufw_port_allowed "${new_port}" "SSH Port"
+
+    # 3. Update sshd_config safely
     if [[ -f "${SSHD_CONFIG_FILE}" ]]; then
         local backup_sshd="${SSHD_CONFIG_FILE}.bak"
         cp -p "${SSHD_CONFIG_FILE}" "${backup_sshd}"
@@ -317,19 +506,29 @@ cmd_ssh_port() {
             echo "Port ${new_port}" >> "${SSHD_CONFIG_FILE}"
         fi
 
-        # Validate sshd syntax if not in test mode
+        # Validate sshd syntax and reload cleanly if not in test mode
         if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
-            if ! sshd -t >/dev/null 2>&1; then
+            if ! "${SSHD_BIN}" -t >/dev/null 2>&1; then
                 mv -f "${backup_sshd}" "${SSHD_CONFIG_FILE}"
-                emit_error "Invalid sshd configuration generated for port ${new_port}. Rolled back."
+                emit_error "Invalid sshd configuration generated for port ${new_port}. Rolled back; old UFW rule kept open."
             fi
+
+            if ! ("${SYSTEMCTL_BIN}" reload ssh >/dev/null 2>&1 \
+                || "${SYSTEMCTL_BIN}" restart ssh >/dev/null 2>&1 \
+                || "${SYSTEMCTL_BIN}" reload sshd >/dev/null 2>&1 \
+                || "${SYSTEMCTL_BIN}" restart sshd >/dev/null 2>&1); then
+                mv -f "${backup_sshd}" "${SSHD_CONFIG_FILE}"
+                "${SYSTEMCTL_BIN}" restart ssh >/dev/null 2>&1 || "${SYSTEMCTL_BIN}" restart sshd >/dev/null 2>&1 || true
+                emit_error "Failed to reload SSH service on port ${new_port}. Rolled back to ${cur_port}; old UFW rule kept open."
+            fi
+
             rm -f "${backup_sshd}"
 
-            systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || true
-
-            if [[ "${cur_port}" != "22" ]]; then
-                ufw delete allow "${cur_port}/tcp" >/dev/null 2>&1 || true
+            if is_ufw_active && [[ "${cur_port}" != "22" ]]; then
+                "${UFW_BIN}" delete allow "${cur_port}/tcp" >/dev/null 2>&1 || true
             fi
+        else
+            rm -f "${backup_sshd}"
         fi
     fi
 

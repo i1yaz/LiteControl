@@ -38,7 +38,7 @@ class SecurityActionsTest extends TestCase
         $firewallMock = Mockery::mock(FirewallDriverInterface::class);
         $firewallMock->shouldReceive('addRule')
             ->once()
-            ->with('allow', '3000', 'tcp', '192.168.1.50')
+            ->with('allow', '3000', 'tcp', '192.168.1.50', 'Custom NodePort')
             ->andReturn([]);
 
         $action = new AddFirewallRuleAction($firewallMock);
@@ -104,7 +104,7 @@ class SecurityActionsTest extends TestCase
         $firewallMock = Mockery::mock(FirewallDriverInterface::class);
         $firewallMock->shouldReceive('deleteRule')
             ->once()
-            ->with((string) $rule->id)
+            ->with('4000/tcp')
             ->andReturn([]);
 
         $action = new DeleteFirewallRuleAction($firewallMock);
@@ -115,7 +115,7 @@ class SecurityActionsTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $this->admin->id,
             'action' => 'delete_firewall_rule',
-            'command' => "lc-cli security ufw-delete {$rule->id}",
+            'command' => 'lc-cli security ufw-delete 4000/tcp',
             'status' => 'success',
             'ip_address' => '10.0.0.2',
         ]);

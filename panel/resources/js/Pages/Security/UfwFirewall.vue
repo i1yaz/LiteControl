@@ -28,7 +28,10 @@ const form = useForm({
 });
 
 const submitRule = () => {
-    form.post('/security/ufw/rules', {
+    form.transform((data) => ({
+        ...data,
+        source_ip: data.source_ip?.trim() ? data.source_ip.trim() : null,
+    })).post('/security/ufw/rules', {
         onSuccess: () => {
             modalOpen.value = false;
             form.reset();
@@ -36,14 +39,39 @@ const submitRule = () => {
     });
 };
 
-const deleteRule = async (ruleId) => {
+const findManagedRule = (systemRule) => {
+    const rawTo = String(systemRule?.to || systemRule?.port || '').replace(/\s*\(v6\)\s*$/i, '').trim();
+    const [portPart, protoPart] = rawTo.includes('/') ? rawTo.split('/') : [rawTo, 'tcp'];
+    const sysAction = String(systemRule?.action || '').toLowerCase();
+    const sysFrom = String(systemRule?.from || 'Anywhere').replace(/\s*\(v6\)\s*$/i, '').trim().toLowerCase();
+
+    return (props.rules || []).find((dbRule) => {
+        const dbPort = String(dbRule.port || '').trim();
+        const dbProto = String(dbRule.protocol || 'tcp').toLowerCase();
+        const dbAction = String(dbRule.action || '').toLowerCase();
+        const dbFrom = String(dbRule.source_ip || 'Anywhere').trim().toLowerCase();
+
+        const portMatch = dbPort === portPart;
+        const protoMatch = dbProto === protoPart || dbProto === 'any';
+        const actionMatch = sysAction.includes(dbAction);
+        const fromMatch = dbFrom === sysFrom || (dbFrom === 'anywhere' && (sysFrom === '' || sysFrom === 'anywhere'));
+
+        return portMatch && protoMatch && actionMatch && fromMatch;
+    }) || null;
+};
+
+const deleteRule = async (managedRule) => {
+    if (!managedRule?.id) {
+        return;
+    }
+
     if (await confirmDialog({
         title: 'Delete Firewall Rule',
-        message: `Are you sure you want to delete firewall rule ${ruleId}?`,
+        message: `Are you sure you want to delete firewall rule "${managedRule.name}" (${managedRule.port}/${managedRule.protocol})?`,
         confirmText: 'Delete',
         variant: 'danger',
     })) {
-        router.delete(`/security/ufw/rules/${ruleId}`);
+        router.delete(`/security/ufw/rules/${managedRule.id}`);
     }
 };
 </script>
@@ -107,13 +135,17 @@ const deleteRule = async (ruleId) => {
                 </td>
                 <td class="px-4 py-3.5 text-right font-sans">
                     <UiButton
+                        v-if="findManagedRule(r)"
                         size="xs"
                         variant="danger-soft"
-                        @click="deleteRule(r.id || r.number || r.to)"
+                        @click="deleteRule(findManagedRule(r))"
                         :title="__('Delete Rule')"
                     >
                         <Trash2 class="w-3.5 h-3.5" />
                     </UiButton>
+                    <span v-else class="text-xs text-theme-text-muted">
+                        {{ __('System') }}
+                    </span>
                 </td>
             </tr>
         </UiDataTable>
@@ -137,9 +169,11 @@ const deleteRule = async (ruleId) => {
                 <div class="grid grid-cols-2 gap-4">
                     <UiInput
                         v-model="form.port"
-                        type="text"
+                        type="number"
+                        min="1"
+                        max="65535"
                         required
-                        :label="__('Port (or Range)')"
+                        :label="__('Port')"
                         placeholder="8080"
                     />
 
@@ -148,8 +182,7 @@ const deleteRule = async (ruleId) => {
                         :label="__('Protocol')"
                         :options="[
                             { value: 'tcp', label: __('TCP') },
-                            { value: 'udp', label: __('UDP') },
-                            { value: 'any', label: __('Any') }
+                            { value: 'udp', label: __('UDP') }
                         ]"
                     />
                 </div>
@@ -167,8 +200,8 @@ const deleteRule = async (ruleId) => {
                     <UiInput
                         v-model="form.source_ip"
                         type="text"
-                        :label="__('Source IP (Optional)')"
-                        :placeholder="__('Anywhere')"
+                        :label="__('Source IP / CIDR (Optional)')"
+                        :placeholder="__('Leave blank for Anywhere')"
                     />
                 </div>
 

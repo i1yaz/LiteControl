@@ -19,6 +19,7 @@ use App\Domains\WebServer\Actions\IssueSslAction;
 use App\Domains\WebServer\Models\Domain;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Security\StoreUfwRuleRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -171,15 +172,9 @@ class SecurityController extends Controller
     /**
      * Add UFW Rule.
      */
-    public function storeUfwRule(Request $request, AddFirewallRuleAction $action)
+    public function storeUfwRule(StoreUfwRuleRequest $request, AddFirewallRuleAction $action)
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:50'],
-            'port' => ['required', 'string', 'max:15'],
-            'protocol' => ['required', 'in:tcp,udp,any'],
-            'action' => ['required', 'in:allow,deny'],
-            'source_ip' => ['nullable', 'string', 'max:45'],
-        ]);
+        $validated = $request->validated();
 
         try {
             $action->handle($validated, Auth::user(), $request->ip());
@@ -193,7 +188,7 @@ class SecurityController extends Controller
     /**
      * Delete UFW Rule.
      */
-    public function deleteUfwRule(Request $request, $rule, DeleteFirewallRuleAction $action)
+    public function deleteUfwRule(Request $request, FirewallRule $rule, DeleteFirewallRuleAction $action)
     {
         try {
             $action->handle($rule, Auth::user(), $request->ip());
@@ -228,6 +223,7 @@ class SecurityController extends Controller
         return Inertia::render('Security/PortFirewall', [
             'standardPorts' => $standardPorts,
             'activeRules' => $rules,
+            'managedRules' => FirewallRule::all(),
         ]);
     }
 
