@@ -17,14 +17,23 @@ class UpdateSettingsAction
     /**
      * Update general panel/server settings.
      *
+     * Note: Only `timezone` mutates host state (via ServerDriverInterface::setTimezone).
+     * `panel_name`, `admin_email`, and `default_php` are retained for UI compatibility
+     * with Settings.vue and recorded as audit-only metadata.
+     *
      * @param  array<string, mixed>  $validated
      *
      * @throws LcCliException
      */
     public function handle(array $validated, ?User $actor = null, ?string $ipAddress = null): void
     {
-        // Sync timezone via ServerCliService
+        // Only timezone mutates host state via ServerDriverInterface
         $this->serverCli->setTimezone($validated['timezone']);
+
+        $auditDetails = array_intersect_key(
+            $validated,
+            array_flip(['panel_name', 'admin_email', 'timezone', 'default_php'])
+        );
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
             'user_id' => $actor?->id,
@@ -32,7 +41,7 @@ class UpdateSettingsAction
             'command' => 'configuration.settings',
             'status' => 'success',
             'ip_address' => $ipAddress,
-            'details' => json_encode($validated),
+            'details' => json_encode($auditDetails),
         ]);
     }
 }

@@ -62,6 +62,33 @@ class ConfigurationAndServerTest extends TestCase
         ]);
     }
 
+    public function test_update_settings_rejects_invalid_and_overlong_default_php(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+
+        foreach (['99', '83;id', 'php83', str_repeat('8', 64)] as $invalidPhp) {
+            $response = $this->actingAs($admin)->postJson('/configuration/settings', [
+                'panel_name' => 'CustomLiteControl',
+                'admin_email' => 'admin@customlite.net',
+                'timezone' => 'UTC',
+                'default_php' => $invalidPhp,
+            ]);
+
+            $response->assertStatus(422);
+            $response->assertJsonValidationErrors(['default_php']);
+        }
+
+        $validResponse = $this->actingAs($admin)->post('/configuration/settings', [
+            'panel_name' => 'CustomLiteControl',
+            'admin_email' => 'admin@customlite.net',
+            'timezone' => 'UTC',
+            'default_php' => '84',
+        ]);
+
+        $validResponse->assertRedirect();
+        $validResponse->assertSessionHas('success');
+    }
+
     public function test_admin_can_view_litespeed_tuning_page(): void
     {
         $admin = User::where('role', 'admin')->first();

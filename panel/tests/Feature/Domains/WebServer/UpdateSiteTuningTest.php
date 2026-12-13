@@ -86,3 +86,23 @@ test('does not persist tuning when OS apply fails', function () {
         'domain_id' => $domain->id,
     ]);
 });
+
+test('non-admin users receive 403 when accessing showSiteTuning', function () {
+    $tenant = User::factory()->create([
+        'username' => 'tenant_nonadmin',
+        'role' => 'user',
+        'status' => 'active',
+    ]);
+    $domain = Domain::forceCreate([
+        'user_id' => $tenant->id,
+        'domain' => 'tenant-tuning.example.com',
+        'type' => 'primary',
+        'document_root' => '/home/tenant_nonadmin/public_html',
+        'php_version' => '83',
+        'status' => 'active',
+    ]);
+
+    $response = $this->actingAs($tenant)->getJson(route('configuration.tuning.site.show', $domain));
+
+    $response->assertForbidden();
+});

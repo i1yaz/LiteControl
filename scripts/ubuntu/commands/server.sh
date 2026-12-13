@@ -179,7 +179,7 @@ cmd_server_stats() {
     local srv_time
     srv_time=$(date '+%Y-%m-%d %H:%M:%S %Z')
     local tz
-    tz=$(cat "${LC_CONF_DIR}/timezone" 2>/dev/null || timedatectl show -p Timezone --value 2>/dev/null || date '+%Z')
+    tz=$( (cat "${LC_CONF_DIR}/timezone" 2>/dev/null || timedatectl show -p Timezone --value 2>/dev/null || date '+%Z') | tr -d '\r\n' )
 
     local cpu_pct="5.0"
     if [[ -r /proc/stat ]]; then
@@ -338,7 +338,7 @@ cmd_server_timezone() {
 
     if [[ "${mode}" == "get" ]]; then
         local tz
-        tz=$(cat "${LC_CONF_DIR}/timezone" 2>/dev/null || timedatectl show -p Timezone --value 2>/dev/null || echo "UTC")
+        tz=$( (cat "${LC_CONF_DIR}/timezone" 2>/dev/null || timedatectl show -p Timezone --value 2>/dev/null || echo "UTC") | tr -d '\r\n' )
         emit_success "Current timezone." "{\"timezone\":\"$(json_escape "${tz}")\"}"
     elif [[ "${mode}" == "set" ]]; then
         if ! [[ "${new_tz}" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; then
@@ -348,7 +348,7 @@ cmd_server_timezone() {
             timedatectl set-timezone "${new_tz}"
         fi
         mkdir -p "${LC_CONF_DIR}"
-        printf "%s" "${new_tz}" > "${LC_CONF_DIR}/timezone"
+        printf "%s\n" "${new_tz}" > "${LC_CONF_DIR}/timezone"
         emit_success "Timezone updated to '${new_tz}'." "{\"timezone\":\"$(json_escape "${new_tz}")\"}"
     else
         emit_error "Usage: lc-cli server timezone <get|set> [timezone]"
@@ -373,6 +373,7 @@ cmd_server_hostname() {
         mkdir -p "${LC_CONF_DIR}"
         printf "%s" "${new_host}" > "${LC_CONF_DIR}/hostname"
         if [[ -f "${OLS_CONF}" ]]; then
+            # Safe for sed replacement: hostname regex above restricts new_host to [a-zA-Z0-9.-] (no \, &, |, /, or newlines).
             sed -i "s/^serverName .*/serverName                ${new_host}/" "${OLS_CONF}"
             ols_safe_reload || true
         fi

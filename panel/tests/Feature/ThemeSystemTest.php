@@ -6,6 +6,8 @@ use App\Domains\Identity\Models\User;
 use App\Domains\PanelConfig\Queries\ThemeManager;
 use Database\Seeders\DemoDataSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class ThemeSystemTest extends TestCase
@@ -84,5 +86,66 @@ class ThemeSystemTest extends TestCase
             ->has('panel.available_themes')
             ->where('auth.user.theme', 'horizon')
         );
+    }
+
+    public function test_theme_manager_skips_oversized_and_malformed_manifests(): void
+    {
+        $baseDir = resource_path('js/Themes');
+        $tempDirs = [
+            $oversizedDir = $baseDir.'/_test_oversized_theme',
+            $nonStringIdDir = $baseDir.'/_test_nonstring_id',
+            $invalidSlugDir = $baseDir.'/_test_invalid_slug',
+            $mismatchedDir = $baseDir.'/_test_mismatch_dir',
+            $badFieldDir = $baseDir.'/_test_bad_field',
+        ];
+
+        Log::spy();
+
+        try {
+            File::ensureDirectoryExists($oversizedDir);
+            File::put($oversizedDir.'/theme.json', json_encode([
+                'id' => '_test_oversized_theme',
+                'name' => 'Oversized',
+                'description' => str_repeat('a', 17000),
+            ]));
+
+            File::ensureDirectoryExists($nonStringIdDir);
+            File::put($nonStringIdDir.'/theme.json', json_encode([
+                'id' => ['nested'],
+                'name' => 'Bad ID Type',
+            ]));
+
+            File::ensureDirectoryExists($invalidSlugDir);
+            File::put($invalidSlugDir.'/theme.json', json_encode([
+                'id' => '../escape',
+                'name' => 'Bad Slug',
+            ]));
+
+            File::ensureDirectoryExists($mismatchedDir);
+            File::put($mismatchedDir.'/theme.json', json_encode([
+                'id' => 'different_slug',
+                'name' => 'Mismatched Dir',
+            ]));
+
+            File::ensureDirectoryExists($badFieldDir);
+            File::put($badFieldDir.'/theme.json', json_encode([
+                'id' => '_test_bad_field',
+                'name' => ['not-a-string'],
+            ]));
+
+            $available = app(ThemeManager::class)->available();
+
+            $this->assertArrayHasKey('avionics', $available);
+            $this->assertArrayNotHasKey('_test_oversized_theme', $available);
+            $this->assertArrayNotHasKey('../escape', $available);
+            $this->assertArrayNotHasKey('different_slug', $available);
+            $this->assertArrayNotHasKey('_test_bad_field', $available);
+
+            Log::shouldHaveReceived('warning')->atLeast()->times(5);
+        } finally {
+            foreach ($tempDirs as $dir) {
+                File::deleteDirectory($dir);
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ use App\Domains\PanelConfig\Actions\UpdateSettingsAction;
 use App\Domains\PanelConfig\Actions\UpdateTuningAction;
 use App\Domains\PanelConfig\Contracts\TuningDriverInterface;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
+use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Domains\WebServer\Actions\UpdateSiteTuningAction;
 use App\Domains\WebServer\Models\Domain;
@@ -16,6 +17,7 @@ use App\Http\Requests\WebServer\UpdateSiteTuningRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -61,7 +63,7 @@ class ConfigurationController extends Controller
             'panel_name' => ['required', 'string', 'max:60'],
             'admin_email' => ['required', 'email'],
             'timezone' => ['required', 'string', 'max:50'],
-            'default_php' => ['required', 'string'],
+            'default_php' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
         ]);
 
         try {
@@ -118,6 +120,10 @@ class ConfigurationController extends Controller
 
     /**
      * Fetch Per-Site LSAPI Worker & PHP Runtime Tuning.
+     *
+     * Authorization invariant: site tuning is globally admin-only and gated via
+     * the `admin` route middleware in routes/web.php (no per-domain tenant policy
+     * check is performed here).
      */
     public function showSiteTuning(Domain $domain): \Illuminate\Http\JsonResponse
     {
@@ -130,6 +136,8 @@ class ConfigurationController extends Controller
 
     /**
      * Update Per-Site LSAPI Worker & PHP Runtime Tuning.
+     *
+     * Authorization invariant: gated via the `admin` route middleware in routes/web.php.
      */
     public function updateSiteTuning(
         UpdateSiteTuningRequest $request,
