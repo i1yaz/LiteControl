@@ -13,6 +13,39 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 
 SUPPORTED_PHP=("74" "80" "81" "82" "83" "84" "85" "86")
 COMMON_EXTENSIONS=("mysql" "curl" "intl" "opcache" "redis" "imagick" "igbinary" "memcached" "apcu" "soap" "ldap" "pgsql" "sqlite3" "snmp" "tidy" "imap")
+ALLOWED_PHP_INI_DIRECTIVES=(
+    "memory_limit"
+    "upload_max_filesize"
+    "post_max_size"
+    "max_execution_time"
+    "max_input_time"
+    "max_input_vars"
+    "max_file_uploads"
+    "display_errors"
+    "log_errors"
+    "expose_php"
+    "file_uploads"
+    "allow_url_fopen"
+    "short_open_tag"
+    "date.timezone"
+    "session.gc_maxlifetime"
+    "zlib.output_compression"
+    "opcache.enable"
+    "opcache.memory_consumption"
+    "opcache.max_accelerated_files"
+    "opcache.revalidate_freq"
+)
+
+is_allowed_ini_directive() {
+    local target="$1"
+    local allowed
+    for allowed in "${ALLOWED_PHP_INI_DIRECTIVES[@]}"; do
+        if [[ "${allowed}" == "${target}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 emit_error() {
     local msg="$1"
@@ -255,11 +288,17 @@ cmd_php_ini_set() {
     local key="${2:-}"
     local val="${3:-}"
 
-    if ! [[ "${key}" =~ ^[a-zA-Z0-9_.]+$ ]]; then
-        emit_error "Invalid PHP INI directive name '${key}'."
+    if ! [[ "${key}" =~ ^[a-zA-Z0-9_.]+$ ]] || ! is_allowed_ini_directive "${key}"; then
+        emit_error "Disallowed or invalid PHP INI directive name '${key}'."
     fi
     if [[ -z "${val}" ]]; then
         emit_error "Directive value is required."
+    fi
+    if [[ "${val}" == *$'\n'* || "${val}" == *$'\r'* || "${val}" == *'|'* || "${val}" == *'\'* || "${val}" =~ [[:cntrl:]] ]]; then
+        emit_error "Directive value for '${key}' contains forbidden control, pipe, or backslash characters."
+    fi
+    if ! [[ "${val}" =~ ^[A-Za-z0-9_/+.-]+$ ]]; then
+        emit_error "Directive value for '${key}' contains unsupported characters."
     fi
 
     local ini_file
@@ -268,11 +307,66 @@ cmd_php_ini_set() {
         emit_error "php.ini not found at ${ini_file}."
     fi
 
-    if grep -qE "^[[:space:]]*;?[[:space:]]*${key}[[:space:]]*=" "${ini_file}"; then
-        sed -i -E "s|^[[:space:]]*;?[[:space:]]*${key}[[:space:]]*=.*|${key} = ${val}|" "${ini_file}"
-    else
-        printf "\n%s = %s\n" "${key}" "${val}" >> "${ini_file}"
+    local ini_dir tmp_ini
+    ini_dir="$(dirname "${ini_file}")"
+    tmp_ini=$(mktemp "${ini_dir}/.php.ini.XXXXXX")
+
+    if ! INI_KEY="${key}" INI_VAL="${val}" awk '
+        BEGIN {
+            key = ENVIRON["INI_KEY"]
+            val = ENVIRON["INI_VAL"]
+            has_active = 0
+            replaced = 0
+        }
+        function classify_line(line, k,    s, is_comment, eq_pos, lhs) {
+            s = line
+            sub(/^[[:space:]]*/, "", s)
+            is_comment = 0
+            if (substr(s, 1, 1) == ";") {
+                is_comment = 1
+                s = substr(s, 2)
+                sub(/^[[:space:]]*/, "", s)
+            }
+            eq_pos = index(s, "=")
+            if (eq_pos == 0) return 0
+            lhs = substr(s, 1, eq_pos - 1)
+            sub(/[[:space:]]+$/, "", lhs)
+            if (lhs != k) return 0
+            return is_comment ? 2 : 1
+        }
+        {
+            lines[NR] = $0
+            cls[NR] = classify_line($0, key)
+            if (cls[NR] == 1) has_active = 1
+        }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (has_active) {
+                    if (cls[i] == 1) {
+                        if (!replaced) {
+                            print key " = " val
+                            replaced = 1
+                        }
+                        continue
+                    }
+                } else if (cls[i] == 2 && !replaced) {
+                    print key " = " val
+                    replaced = 1
+                    continue
+                }
+                print lines[i]
+            }
+            if (!replaced) {
+                print key " = " val
+            }
+        }
+    ' "${ini_file}" > "${tmp_ini}"; then
+        rm -f "${tmp_ini}"
+        emit_error "Failed to update '${key}' in ${ini_file}."
     fi
+
+    chmod --reference="${ini_file}" "${tmp_ini}" 2>/dev/null || chmod 644 "${tmp_ini}"
+    mv -f "${tmp_ini}" "${ini_file}"
 
     local data_json
     data_json=$(printf '{"version":"%s","directive":"%s","value":"%s"}' \
@@ -462,8 +556,25 @@ cmd_php_limits() {
         local proc_soft="${4:-1400}"
         local proc_hard="${5:-1500}"
 
+        if ! [[ "${max_conns}" =~ ^[1-9][0-9]*$ ]] || ! [[ "${proc_soft}" =~ ^[1-9][0-9]*$ ]] || ! [[ "${proc_hard}" =~ ^[1-9][0-9]*$ ]]; then
+            emit_error "maxConns, procSoftLimit, and procHardLimit must be positive integers."
+        fi
+        if ! [[ "${mem_soft}" =~ ^[0-9]+[KMGkmg]?$ ]] || ! [[ "${mem_hard}" =~ ^[0-9]+[KMGkmg]?$ ]]; then
+            emit_error "memSoftLimit and memHardLimit must be valid byte sizes (e.g. 2047M)."
+        fi
+
         ols_backup_config
-        awk -v mc="${max_conns}" -v ms="${mem_soft}" -v mh="${mem_hard}" -v ps="${proc_soft}" -v ph="${proc_hard}" '
+        local ols_dir tmp_conf
+        ols_dir="$(dirname "${OLS_CONF}")"
+        tmp_conf=$(mktemp "${ols_dir}/.httpd_config.conf.XXXXXX")
+        if ! LC_MC="${max_conns}" LC_MS="${mem_soft}" LC_MH="${mem_hard}" LC_PS="${proc_soft}" LC_PH="${proc_hard}" awk '
+            BEGIN {
+                mc = ENVIRON["LC_MC"]
+                ms = ENVIRON["LC_MS"]
+                mh = ENVIRON["LC_MH"]
+                ps = ENVIRON["LC_PS"]
+                ph = ENVIRON["LC_PH"]
+            }
             /^extprocessor lsphp \{/ { in_block=1 }
             in_block && $1 == "maxConns" { $0 = "  maxConns                " mc }
             in_block && $1 == "env" && $2 ~ /^PHP_LSAPI_CHILDREN=/ { $0 = "  env                     PHP_LSAPI_CHILDREN=" mc }
@@ -473,7 +584,12 @@ cmd_php_limits() {
             in_block && $1 == "procHardLimit" { $0 = "  procHardLimit           " ph }
             in_block && /^\}/ { in_block=0 }
             { print }
-        ' "${OLS_CONF}" > "${OLS_CONF}.tmp" && mv "${OLS_CONF}.tmp" "${OLS_CONF}"
+        ' "${OLS_CONF}" > "${tmp_conf}"; then
+            rm -f "${tmp_conf}"
+            emit_error "Failed to rewrite OpenLiteSpeed config for PHP LSAPI limits."
+        fi
+        chmod --reference="${OLS_CONF}" "${tmp_conf}" 2>/dev/null || chmod 644 "${tmp_conf}"
+        mv -f "${tmp_conf}" "${OLS_CONF}"
 
         if ! ols_safe_reload; then
             emit_error "Failed to apply PHP LSAPI limits; rolled back."

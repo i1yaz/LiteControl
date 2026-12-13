@@ -16,6 +16,7 @@ use App\Domains\WebServer\Models\Domain;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\PhpRuntime\ManagePhpExtensionPackageRequest;
+use App\Http\Requests\PhpRuntime\UpdatePhpIniRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -66,15 +67,11 @@ class PhpController extends Controller
     /**
      * Update PHP INI directives.
      */
-    public function updateIni(Request $request, UpdatePhpIniAction $updatePhpIniAction)
+    public function updateIni(UpdatePhpIniRequest $request, UpdatePhpIniAction $updatePhpIniAction)
     {
         Gate::authorize('manage-php-runtime');
 
-        $validated = $request->validate([
-            'version' => ['required', 'string', Rule::in(PhpVersion::SUPPORTED)],
-            'directives' => ['required', 'array'],
-            'directives.*' => ['nullable', 'string'],
-        ]);
+        $validated = $request->validated();
 
         $ver = $validated['version'];
 

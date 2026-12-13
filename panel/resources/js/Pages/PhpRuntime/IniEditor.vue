@@ -205,14 +205,6 @@ const saveRawIni = async () => {
                     </UiSelect>
                 </div>
 
-                <UiInput
-                    v-model="form.directives.disable_functions"
-                    :label="__('disable_functions')"
-                    :disabled="!isAdmin"
-                    :placeholder="__('exec,passthru,shell_exec,system,proc_open,popen')"
-                    class="font-mono"
-                />
-
                 <div v-if="isAdmin" class="pt-4 flex items-center justify-end gap-3 border-t border-theme-border-subtle">
                     <UiButton
                         type="submit"

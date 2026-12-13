@@ -6,8 +6,10 @@ namespace App\Domains\PhpRuntime\Actions;
 
 use App\Domains\Identity\Models\User;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
+use App\Domains\PhpRuntime\ValueObjects\PhpIniDirective;
 use App\Domains\PhpRuntime\ValueObjects\PhpVersion;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use InvalidArgumentException;
 
 class UpdatePhpIniAction
 {
@@ -18,13 +20,25 @@ class UpdatePhpIniAction
 
     public function handle(PhpVersion $version, array $directives, User $actor, ?string $ipAddress = null): array
     {
-        $updated = [];
+        $validatedDirectives = [];
 
         foreach ($directives as $key => $val) {
-            if ($val !== null) {
-                $this->phpRuntime->setIni($version, (string) $key, (string) $val);
-                $updated[] = $key;
+            $keyStr = (string) $key;
+            $keyError = PhpIniDirective::validationErrorForKey($keyStr);
+            if ($keyError !== null) {
+                throw new InvalidArgumentException($keyError);
             }
+
+            if ($val !== null) {
+                $validatedDirectives[] = new PhpIniDirective($keyStr, (string) $val);
+            }
+        }
+
+        $updated = [];
+
+        foreach ($validatedDirectives as $directive) {
+            $this->phpRuntime->setIni($version, $directive->key, $directive->value);
+            $updated[] = $directive->key;
         }
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([

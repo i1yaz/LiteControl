@@ -552,7 +552,6 @@ class LcCliService
                                 'max_execution_time' => '300',
                                 'max_input_vars' => '3000',
                                 'display_errors' => 'Off',
-                                'disable_functions' => 'exec,passthru,shell_exec,system,proc_open,popen',
                                 'date.timezone' => 'UTC',
                             ],
                         ],
