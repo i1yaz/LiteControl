@@ -10,7 +10,8 @@ use App\Support\Cli\LcCliService;
 class CliModuleAdapter implements ModuleDriverInterface
 {
     public function __construct(
-        protected LcCliService $lcCli
+        protected LcCliService $lcCli,
+        protected string $logDir = '/var/log/litecontrol'
     ) {}
 
     public function listModules(): array
@@ -43,24 +44,39 @@ class CliModuleAdapter implements ModuleDriverInterface
 
     public function getModuleInstallLog(string $module, int $lines = 100): string
     {
+        if (! in_array($module, ModuleRegistry::allowedKeys(), true)) {
+            return '';
+        }
+
         $cliModule = $this->toCliModuleKey($module);
-        if (! preg_match('/^[a-z0-9_-]+$/', $cliModule)) {
+        if (! in_array($cliModule, ModuleRegistry::allowedKeys(), true) || ! preg_match('/^[a-z0-9_-]+$/', $cliModule)) {
             return '';
         }
 
-        $logPath = "/var/log/litecontrol/{$cliModule}-install.log";
-        if (! is_file($logPath) || ! is_readable($logPath)) {
+        $baseReal = realpath($this->logDir);
+        if ($baseReal === false || ! is_dir($baseReal)) {
             return '';
         }
 
-        $content = @file_get_contents($logPath);
+        $logPath = rtrim($this->logDir, '/\\').DIRECTORY_SEPARATOR."{$cliModule}-install.log";
+        if (is_link($logPath) || ! is_file($logPath) || ! is_readable($logPath)) {
+            return '';
+        }
+
+        $realLogPath = realpath($logPath);
+        $allowedPrefix = rtrim($baseReal, '/\\').DIRECTORY_SEPARATOR;
+        if ($realLogPath === false || ! str_starts_with($realLogPath, $allowedPrefix)) {
+            return '';
+        }
+
+        $content = @file_get_contents($realLogPath);
         if ($content === false || $content === '') {
             return '';
         }
 
         $allLines = preg_split('/\r\n|\r|\n/', trim($content)) ?: [];
 
-        return implode("\n", array_slice($allLines, -max(1, $lines)));
+        return implode("\n", array_slice($allLines, -max(1, min(5000, $lines))));
     }
 
     public function installModule(string $module): array

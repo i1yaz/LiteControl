@@ -6,6 +6,7 @@ use App\Domains\Identity\Models\User;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Exceptions\System\LcCliException;
+use App\Rules\AllowedIpList;
 
 class ToggleWebAdminAction
 {
@@ -21,7 +22,7 @@ class ToggleWebAdminAction
      */
     public function enable(?string $allowedIps = null, ?User $actor = null, ?string $ipAddress = null): array
     {
-        $ips = trim($allowedIps ?? '');
+        $ips = AllowedIpList::normalize($allowedIps);
         $result = $this->serverDriver->enableWebAdmin($ips);
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([

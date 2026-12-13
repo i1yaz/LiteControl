@@ -10,6 +10,7 @@ use App\Domains\ServerOps\Actions\UpdateTimezoneAction;
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ServerOps\EnableWebAdminRequest;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -37,14 +38,10 @@ class ServerController extends Controller
     /**
      * Enable or update OpenLiteSpeed WebAdmin console settings.
      */
-    public function enableWebAdmin(Request $request, ToggleWebAdminAction $toggleWebAdminAction)
+    public function enableWebAdmin(EnableWebAdminRequest $request, ToggleWebAdminAction $toggleWebAdminAction)
     {
-        $validated = $request->validate([
-            'allowed_ips' => 'nullable|string|max:500',
-        ]);
-
         try {
-            $toggleWebAdminAction->enable($validated['allowed_ips'] ?? null, $request->user(), $request->ip());
+            $toggleWebAdminAction->enable($request->normalizedAllowedIps(), $request->user(), $request->ip());
         } catch (LcCliException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }

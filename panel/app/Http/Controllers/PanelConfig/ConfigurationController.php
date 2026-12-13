@@ -152,9 +152,9 @@ class ConfigurationController extends Controller
     public function errorLogs(Request $request): Response
     {
         $type = $request->input('type', 'ols-error');
-        $lines = (int) $request->input('lines', 100);
+        $lines = max(1, min(5000, (int) $request->input('lines', 100)));
 
-        if (! in_array($type, ['ols-error', 'ols-access', 'panel-error'])) {
+        if (! in_array($type, ['ols-error', 'ols-access', 'panel-error'], true)) {
             $type = 'ols-error';
         }
 

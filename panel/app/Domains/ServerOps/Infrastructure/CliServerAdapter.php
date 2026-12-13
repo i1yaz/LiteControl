@@ -4,6 +4,7 @@ namespace App\Domains\ServerOps\Infrastructure;
 
 use App\Domains\ServerOps\Contracts\ServerDriverInterface;
 use App\Exceptions\System\LcCliException;
+use App\Rules\AllowedIpList;
 use App\Support\Cli\LcCliService;
 
 class CliServerAdapter implements ServerDriverInterface
@@ -68,7 +69,7 @@ class CliServerAdapter implements ServerDriverInterface
 
     public function enableWebAdmin(?string $allowedIps = null): array
     {
-        $ips = trim($allowedIps ?? '');
+        $ips = AllowedIpList::normalize($allowedIps);
         $args = array_values(array_filter(['webadmin-enable', $ips]));
         $res = $this->lcCli->run('server', $args);
 
@@ -154,9 +155,11 @@ class CliServerAdapter implements ServerDriverInterface
 
     public function getLogs(string $type = 'ols-error', int $lines = 100): array
     {
-        if (! in_array($type, ['ols-error', 'ols-access', 'panel-error'])) {
+        if (! in_array($type, ['ols-error', 'ols-access', 'panel-error'], true)) {
             $type = 'ols-error';
         }
+
+        $lines = max(1, min(5000, $lines));
 
         $res = $this->lcCli->run('server', ['logs', $type, (string) $lines]);
 

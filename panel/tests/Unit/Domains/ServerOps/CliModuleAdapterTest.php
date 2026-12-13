@@ -50,3 +50,39 @@ it('normalizes legacy powerdns key to dns when calling LcCliService', function (
     expect($adapter->getModuleStatus('powerdns'))->toBe(['name' => 'dns', 'installed' => true, 'status' => 'active']);
     expect($adapter->removeModule('powerdns'))->toBe(['name' => 'dns', 'installed' => false]);
 });
+
+it('rejects invalid module names and symlinked log files in getModuleInstallLog', function (): void {
+    $lcCli = Mockery::mock(LcCliService::class);
+    $tmpDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'lc_mod_log_test_'.bin2hex(random_bytes(6));
+    $outsideFile = sys_get_temp_dir().DIRECTORY_SEPARATOR.'lc_outside_secret_'.bin2hex(random_bytes(6)).'.txt';
+
+    mkdir($tmpDir, 0755, true);
+    file_put_contents($outsideFile, "SECRET-OUTSIDE-CONTENT\n");
+    file_put_contents($tmpDir.DIRECTORY_SEPARATOR.'dns-install.log', "line1\nline2\nline3\n");
+
+    try {
+        $adapter = new CliModuleAdapter($lcCli, $tmpDir);
+
+        // Rejects unknown / traversal module names even if a matching file exists
+        file_put_contents($tmpDir.DIRECTORY_SEPARATOR.'evil-install.log', "should-not-read\n");
+        expect($adapter->getModuleInstallLog('evil'))->toBe('');
+        expect($adapter->getModuleInstallLog('../etc/passwd'))->toBe('');
+        expect($adapter->getModuleInstallLog('unknown_mod'))->toBe('');
+
+        // Reads valid regular module install log (including normalized legacy alias)
+        expect($adapter->getModuleInstallLog('dns', 2))->toBe("line2\nline3");
+        expect($adapter->getModuleInstallLog('powerdns', 2))->toBe("line2\nline3");
+
+        // Rejects symlinked install log
+        $symlinkPath = $tmpDir.DIRECTORY_SEPARATOR.'ftp-install.log';
+        if (@symlink($outsideFile, $symlinkPath)) {
+            expect($adapter->getModuleInstallLog('ftp'))->toBe('');
+        }
+    } finally {
+        @unlink($tmpDir.DIRECTORY_SEPARATOR.'ftp-install.log');
+        @unlink($tmpDir.DIRECTORY_SEPARATOR.'dns-install.log');
+        @unlink($tmpDir.DIRECTORY_SEPARATOR.'evil-install.log');
+        @rmdir($tmpDir);
+        @unlink($outsideFile);
+    }
+});

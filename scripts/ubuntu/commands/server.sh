@@ -8,8 +8,148 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 # shellcheck source=../lib/common.sh
 source "${SCRIPT_DIR}/../lib/common.sh"
+
+_resolve_go_cli_bin() {
+    local candidate="${LC_GO_CLI_BIN:-}"
+    if [[ -n "${candidate}" && -x "${candidate}" ]]; then
+        printf "%s" "${candidate}"
+        return 0
+    fi
+    if [[ -x "${LC_BASE_DIR}/bin/lc-cli-go" ]]; then
+        printf "%s" "${LC_BASE_DIR}/bin/lc-cli-go"
+        return 0
+    fi
+    if [[ -x "${REPO_ROOT}/bin/lc-cli-go" ]]; then
+        printf "%s" "${REPO_ROOT}/bin/lc-cli-go"
+        return 0
+    fi
+    local go_bin
+    go_bin="$(command -v go 2>/dev/null || true)"
+    if [[ -z "${go_bin}" && -x /usr/local/go/bin/go ]]; then
+        go_bin="/usr/local/go/bin/go"
+    fi
+    if [[ -n "${go_bin}" && -d "${REPO_ROOT}/cli" ]]; then
+        local out_bin="${LC_GO_CLI_BIN:-${REPO_ROOT}/bin/lc-cli-go}"
+        mkdir -p "$(dirname "${out_bin}")"
+        if (cd "${REPO_ROOT}/cli" && CGO_ENABLED=0 "${go_bin}" build -ldflags="-s -w" -o "${out_bin}.tmp" . >/dev/null 2>&1); then
+            chmod 0750 "${out_bin}.tmp" 2>/dev/null || true
+            mv -f "${out_bin}.tmp" "${out_bin}"
+            printf "%s" "${out_bin}"
+            return 0
+        else
+            rm -f "${out_bin}.tmp" 2>/dev/null || true
+        fi
+    fi
+    return 1
+}
+
+_is_valid_ipv4() {
+    local ip="$1"
+    if ! [[ "${ip}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+        return 1
+    fi
+    local octets=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}")
+    local oct
+    for oct in "${octets[@]}"; do
+        # Reject leading zeros (e.g. 01, 001)
+        if [[ "${#oct}" -gt 1 && "${oct}" == 0* ]]; then
+            return 1
+        fi
+        if (( 10#${oct} > 255 )); then
+            return 1
+        fi
+    done
+    return 0
+}
+
+_is_valid_ipv6() {
+    local ip="$1"
+    # Must contain only hex digits and colons, and at least one colon
+    if ! [[ "${ip}" =~ ^[0-9a-fA-F:]+$ ]] || [[ "${ip}" != *:* ]]; then
+        return 1
+    fi
+    # Reject triple colon
+    if [[ "${ip}" == *:::* ]]; then
+        return 1
+    fi
+    # Reject leading/trailing single colon (:: is allowed)
+    if [[ "${ip}" == :* && "${ip}" != ::* ]]; then
+        return 1
+    fi
+    if [[ "${ip}" == *: && "${ip}" != *:: ]]; then
+        return 1
+    fi
+
+    local has_double=0
+    local left="${ip}"
+    local right=""
+    if [[ "${ip}" == *::* ]]; then
+        has_double=1
+        left="${ip%%::*}"
+        right="${ip#*::}"
+        # At most one "::" allowed
+        if [[ "${right}" == *::* ]]; then
+            return 1
+        fi
+    fi
+
+    local group_count=0
+    local side grp
+    for side in "${left}" "${right}"; do
+        [[ -n "${side}" ]] || continue
+        local -a groups=()
+        IFS=':' read -r -a groups <<< "${side}"
+        for grp in "${groups[@]}"; do
+            if ! [[ "${grp}" =~ ^[0-9a-fA-F]{1,4}$ ]]; then
+                return 1
+            fi
+            group_count=$((group_count + 1))
+        done
+    done
+
+    if [[ "${has_double}" -eq 1 ]]; then
+        (( group_count < 8 )) || return 1
+    else
+        (( group_count == 8 )) || return 1
+    fi
+    return 0
+}
+
+_is_valid_ip_or_cidr() {
+    local token="$1"
+    [[ -n "${token}" ]] || return 1
+    # Reject flag-like values or whitespace
+    if [[ "${token}" == -* || "${token}" =~ [[:space:]] ]]; then
+        return 1
+    fi
+
+    if [[ "${token}" == */* ]]; then
+        # Reject multiple slashes
+        if [[ "${token}" == */*/* ]]; then
+            return 1
+        fi
+        local ip="${token%/*}"
+        local prefix="${token#*/}"
+        # Strict decimal prefix without leading zeros (except "0")
+        if ! [[ "${prefix}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            return 1
+        fi
+        if _is_valid_ipv4 "${ip}"; then
+            (( 10#${prefix} <= 32 )) || return 1
+            return 0
+        fi
+        if _is_valid_ipv6 "${ip}"; then
+            (( 10#${prefix} <= 128 )) || return 1
+            return 0
+        fi
+        return 1
+    fi
+
+    _is_valid_ipv4 "${token}" || _is_valid_ipv6 "${token}"
+}
 
 emit_error() {
     local msg="$1"
@@ -276,51 +416,110 @@ cmd_server_logs() {
     local lines="${2:-100}"
     local domain="${3:-}"
 
-    if ! [[ "${lines}" =~ ^[0-9]+$ ]] || [[ "${lines}" -gt 1000 ]]; then
-        lines=100
+    if ! [[ "${lines}" =~ ^[1-9][0-9]*$ ]] || (( 10#${lines} < 1 || 10#${lines} > 5000 )); then
+        emit_error "Invalid line count '${lines}'. Must be an integer between 1 and 5000."
     fi
 
-    local log_file=""
+    local go_cli_bin
+    go_cli_bin=$(_resolve_go_cli_bin) || emit_error "LiteControl Go CLI binary not found; refusing unsafe log read."
+
+    local -a go_args=(server read-log --type "${log_type}" --lines "${lines}")
+    if [[ "${LC_JSON_OUTPUT:-0}" == "1" ]]; then
+        go_args+=(--json)
+    fi
+
     case "${log_type}" in
         ols-error)
-            log_file="${OLS_DIR}/logs/error.log"
+            local log_file="${OLS_DIR}/logs/error.log"
+            if [[ -L "${log_file}" ]]; then
+                emit_error "Refusing to read symlinked log file '${log_file}'."
+            fi
+            go_args+=(--path "${log_file}")
             ;;
         ols-access)
-            log_file="${OLS_DIR}/logs/access.log"
+            local log_file="${OLS_DIR}/logs/access.log"
+            if [[ -L "${log_file}" ]]; then
+                emit_error "Refusing to read symlinked log file '${log_file}'."
+            fi
+            go_args+=(--path "${log_file}")
             ;;
         panel-error)
-            log_file="${LC_LOG_DIR}/panel-error.log"
+            local log_file="${LC_LOG_DIR}/panel-error.log"
+            if [[ -L "${log_file}" ]]; then
+                emit_error "Refusing to read symlinked log file '${log_file}'."
+            fi
+            go_args+=(--path "${log_file}")
             ;;
         domain)
             if [[ -z "${domain}" ]]; then
                 emit_error "Domain name required for domain log lookup."
             fi
+            if [[ "${#domain}" -gt 253 ]] || ! [[ "${domain}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; then
+                emit_error "Invalid domain name '${domain}'."
+            fi
+
+            local vhosts_dir="${LC_CONF_DIR}/vhosts"
+            local vhost_conf="${vhosts_dir}/${domain}.conf"
+            if [[ -L "${vhosts_dir}" || ! -d "${vhosts_dir}" ]]; then
+                emit_error "Vhosts configuration directory is missing or invalid."
+            fi
+            if [[ -L "${vhost_conf}" ]]; then
+                emit_error "Refusing to read symlinked vhost configuration for '${domain}'."
+            fi
+            if [[ ! -f "${vhost_conf}" ]]; then
+                emit_error "VirtualHost configuration not found for domain '${domain}'."
+            fi
+
+            local real_vhosts_dir real_vhost_conf
+            real_vhosts_dir=$(realpath "${vhosts_dir}" 2>/dev/null || readlink -f "${vhosts_dir}" 2>/dev/null || true)
+            real_vhost_conf=$(realpath "${vhost_conf}" 2>/dev/null || readlink -f "${vhost_conf}" 2>/dev/null || true)
+            if [[ -z "${real_vhosts_dir}" || -z "${real_vhost_conf}" || "${real_vhost_conf}" != "${real_vhosts_dir}/${domain}.conf" ]]; then
+                emit_error "Vhost configuration path for '${domain}' failed confinement check."
+            fi
+
             local user=""
-            if [[ -f "${LC_CONF_DIR}/vhosts/${domain}.conf" ]]; then
-                user=$(awk -F= '/^USERNAME=/{print $2}' "${LC_CONF_DIR}/vhosts/${domain}.conf")
+            user=$(awk -F= '/^USERNAME=/{print $2; exit}' "${vhost_conf}" | tr -d '\r')
+            if [[ -z "${user}" || "${user}" == "root" ]] || ! [[ "${user}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+                emit_error "Invalid or missing tenant username in vhost configuration for '${domain}'."
             fi
-            log_file="${LC_HOME_ROOT}/${user}/${domain}/logs/error.log"
-            if [[ ! -f "${log_file}" ]]; then
-                log_file="${LC_HOME_ROOT}/${user}/logs/${domain}/error.log"
+
+            local expected_uid="-1"
+            if id -u "${user}" >/dev/null 2>&1; then
+                expected_uid=$(id -u "${user}")
+                if ! [[ "${expected_uid}" =~ ^[0-9]+$ ]] || (( 10#${expected_uid} < 1000 )); then
+                    emit_error "Refusing to read logs for non-tenant system user '${user}' (uid=${expected_uid})."
+                fi
+            elif [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
+                expected_uid=$(id -u)
+            else
+                emit_error "Tenant user '${user}' does not exist on this system."
             fi
+
+            go_args+=(--home-root "${LC_HOME_ROOT}" --user "${user}" --domain "${domain}" --expected-uid "${expected_uid}")
             ;;
         *)
             emit_error "Unknown log type '${log_type}'. Expected: ols-error, ols-access, panel-error, domain."
             ;;
     esac
 
-    local content=""
-    if [[ -f "${log_file}" ]]; then
-        content=$(tail -n "${lines}" "${log_file}" 2>/dev/null || true)
+    local err_file
+    err_file=$(mktemp)
+    local out=""
+    local rc=0
+    out=$("${go_cli_bin}" "${go_args[@]}" 2>"${err_file}") || rc=$?
+    local err_msg=""
+    err_msg=$(cat "${err_file}" 2>/dev/null || true)
+    rm -f "${err_file}"
+
+    if [[ "${rc}" -ne 0 ]]; then
+        emit_error "${err_msg:-Failed to read ${log_type} log safely.}"
     fi
 
-    local data_json
-    data_json=$(printf '{"log_type":"%s","file":"%s","lines":%s,"content":"%s"}' \
-        "$(json_escape "${log_type}")" \
-        "$(json_escape "${log_file}")" \
-        "${lines}" \
-        "$(json_escape "${content}")")
-    emit_success "Log entries retrieved." "${data_json}"
+    if [[ "${LC_JSON_OUTPUT:-0}" == "1" ]]; then
+        printf "%s\n" "${out}"
+    else
+        printf "%s\n" "${out}"
+    fi
 }
 
 cmd_server_webadmin_status() {
@@ -360,6 +559,43 @@ cmd_server_webadmin_enable() {
     local enable_file="${OLS_DIR}/admin/conf/enable_webadmin"
     local admin_port=7080
 
+    # Fail fast on newline, carriage return, or any ASCII control character before touching disk or firewall
+    if [[ "${raw_ips}" == *$'\n'* || "${raw_ips}" == *$'\r'* || "${raw_ips}" =~ [[:cntrl:]] ]]; then
+        emit_error "Invalid allowed_ips: control characters and newlines are not permitted."
+    fi
+
+    # Trim leading/trailing horizontal spaces
+    local trimmed_raw="${raw_ips}"
+    trimmed_raw="${trimmed_raw#"${trimmed_raw%%[! ]*}"}"
+    trimmed_raw="${trimmed_raw%"${trimmed_raw##*[! ]}"}"
+
+    local -a clean_ips=()
+    if [[ -n "${trimmed_raw}" ]]; then
+        # Reject leading or trailing commas (Bash read -a drops trailing empty fields)
+        if [[ "${trimmed_raw}" == ,* || "${trimmed_raw}" == *, ]]; then
+            emit_error "Invalid allowed_ips: empty IP entry found."
+        fi
+
+        local -a raw_tokens=()
+        IFS=',' read -r -a raw_tokens <<< "${trimmed_raw}"
+        local tok
+        for tok in "${raw_tokens[@]}"; do
+            tok="${tok#"${tok%%[! ]*}"}"
+            tok="${tok%"${tok##*[! ]}"}"
+            if [[ -z "${tok}" ]]; then
+                emit_error "Invalid allowed_ips: empty IP entry found."
+            fi
+            if ! _is_valid_ip_or_cidr "${tok}"; then
+                emit_error "Invalid IP or CIDR entry '${tok}' in allowed_ips."
+            fi
+            clean_ips+=("${tok}")
+        done
+    fi
+
+    if [[ -L "${enable_file}" ]]; then
+        emit_error "Refusing to write symlinked enable_webadmin file '${enable_file}'."
+    fi
+
     mkdir -p "$(dirname "${enable_file}")"
 
     # Detect admin port from admin_config.conf if available
@@ -367,43 +603,47 @@ cmd_server_webadmin_enable() {
     if [[ -f "${admin_conf}" ]]; then
         local detected_port
         detected_port=$(grep -E '^[[:space:]]*address[[:space:]]+' "${admin_conf}" | awk '{print $2}' | awk -F: '{print $NF}' | head -n1 || true)
-        if [[ -n "${detected_port}" && "${detected_port}" =~ ^[0-9]+$ ]]; then
+        if [[ -n "${detected_port}" && "${detected_port}" =~ ^[0-9]+$ ]] && (( 10#${detected_port} >= 1 && 10#${detected_port} <= 65535 )); then
             admin_port="${detected_port}"
         fi
     fi
 
-    if [[ -n "${raw_ips}" ]]; then
-        # Format comma or space separated IPs into lines
-        echo "${raw_ips}" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' > "${enable_file}"
+    # Write enable_webadmin atomically via temp file + mv
+    local tmp_enable
+    tmp_enable=$(mktemp "$(dirname "${enable_file}")/.enable_webadmin.tmp.XXXXXX")
+    if [[ "${#clean_ips[@]}" -gt 0 ]]; then
+        printf '%s\n' "${clean_ips[@]}" > "${tmp_enable}"
     else
         # Empty file allows all IPs per OLS specification
-        : > "${enable_file}"
+        : > "${tmp_enable}"
     fi
+    chmod 644 "${tmp_enable}" 2>/dev/null || true
+    chown lsadm:lsadm "${tmp_enable}" 2>/dev/null || true
+    mv -f "${tmp_enable}" "${enable_file}"
 
-    chmod 644 "${enable_file}" 2>/dev/null || true
-    chown lsadm:lsadm "${enable_file}" 2>/dev/null || true
+    local normalized_ips=""
+    if [[ "${#clean_ips[@]}" -gt 0 ]]; then
+        local IFS=','
+        normalized_ips="${clean_ips[*]}"
+    fi
 
     # Synchronize firewall rules (UFW)
     if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
         local mock_rules="${LC_CONF_DIR}/mock_ufw_rules.conf"
         mkdir -p "$(dirname "${mock_rules}")"
-        echo "${admin_port}/tcp|ALLOW IN|${raw_ips:-Anywhere}" >> "${mock_rules}"
+        echo "${admin_port}/tcp|ALLOW IN|${normalized_ips:-Anywhere}" >> "${mock_rules}"
     else
         if command -v ufw >/dev/null 2>&1; then
-            if [[ -n "${raw_ips}" ]]; then
-                IFS=',' read -ra ADDR_ARRAY <<< "${raw_ips}"
-                for ip in "${ADDR_ARRAY[@]}"; do
-                    ip_trimmed=$(echo "${ip}" | tr -d '[:space:]')
-                    if [[ -n "${ip_trimmed}" ]]; then
-                        ufw allow from "${ip_trimmed}" to any port "${admin_port}" proto tcp comment "OLS WebAdmin" >/dev/null 2>&1 || true
-                    fi
+            if [[ "${#clean_ips[@]}" -gt 0 ]]; then
+                local ip
+                for ip in "${clean_ips[@]}"; do
+                    ufw allow from "${ip}" to any port "${admin_port}" proto tcp comment "OLS WebAdmin" >/dev/null 2>&1 || true
                 done
             else
                 ufw allow "${admin_port}/tcp" comment "OLS WebAdmin" >/dev/null 2>&1 || true
             fi
             ufw reload >/dev/null 2>&1 || true
         fi
-
     fi
 
     # Reload OLS safely
