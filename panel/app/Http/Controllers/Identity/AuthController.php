@@ -241,6 +241,9 @@ class AuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('login');
+        return redirect()->route('login')
+            ->withoutCookie('SignonSession', '/phpmyadmin')
+            ->withoutCookie('SignonSession', '/')
+            ->withoutCookie('lc_pma_sso_token', '/phpmyadmin');
     }
 }

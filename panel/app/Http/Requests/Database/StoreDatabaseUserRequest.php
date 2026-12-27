@@ -25,8 +25,8 @@ class StoreDatabaseUserRequest extends FormRequest
         return array_merge(
             [
                 'username' => ['required', 'string', 'regex:/^[a-zA-Z0-9_]{1,32}$/'],
-                'password' => ['required', 'string', 'min:8'],
-                'database_id' => ['nullable', 'exists:databases,id'],
+                'password' => ['required', 'string', 'min:8', 'not_regex:/\x00/'],
+                'database_id' => ['nullable', 'integer'],
             ],
             $this->targetOwnerRules('user_id', requiredForAdmin: true),
         );

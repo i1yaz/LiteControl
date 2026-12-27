@@ -51,6 +51,13 @@ interface DatabaseDriverInterface
     public function grantUser(DatabaseUsername $username, DatabaseName $database): array;
 
     /**
+     * Revoke database privileges from a database user via lc-cli.
+     *
+     * @throws LcCliException
+     */
+    public function revokeUser(DatabaseUsername $username, DatabaseName $database): array;
+
+    /**
      * Change a database user password via lc-cli.
      *
      * @throws LcCliException

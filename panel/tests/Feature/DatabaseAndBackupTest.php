@@ -228,4 +228,99 @@ class DatabaseAndBackupTest extends TestCase
         $delRes->assertStatus(302);
         $this->assertDatabaseMissing('backup_schedules', ['id' => $sched->id]);
     }
+
+    public function test_index_scopes_live_db_map_to_authorized_databases_only(): void
+    {
+        $client = User::where('username', 'client1')->first();
+        $ownedDb = DbModel::where('user_id', $client->id)->first();
+
+        $driverMock = \Mockery::mock(\App\Domains\Database\Contracts\DatabaseDriverInterface::class);
+        $driverMock->shouldReceive('listDatabases')->once()->andReturn([
+            ['name' => $ownedDb->db_name, 'size_bytes' => 2048, 'size_human' => '2 KB', 'tables' => 3],
+            ['name' => 'otheruser_secret', 'size_bytes' => 4096, 'size_human' => '4 KB', 'tables' => 9],
+            ['name' => 'litecontrol', 'size_bytes' => 8192, 'size_human' => '8 KB', 'tables' => 25],
+            ['name' => 'mysql', 'size_bytes' => 1024, 'size_human' => '1 KB', 'tables' => 10],
+        ]);
+        $this->app->instance(\App\Domains\Database\Contracts\DatabaseDriverInterface::class, $driverMock);
+
+        $response = $this->actingAs($client)->get('/databases');
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Database/Index')
+            ->has('liveDbMap', 1)
+            ->has("liveDbMap.{$ownedDb->db_name}")
+            ->missing('liveDbMap.otheruser_secret')
+            ->missing('liveDbMap.litecontrol')
+            ->missing('liveDbMap.mysql')
+        );
+    }
+
+    public function test_phpmyadmin_sso_requires_post_and_admin_and_uses_cookie_not_query_token(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $client = User::where('username', 'client1')->first();
+
+        // GET must be rejected with 405 Method Not Allowed
+        $this->actingAs($admin)->get('/phpmyadmin/sso')->assertStatus(405);
+
+        // Non-admin POST must be forbidden
+        $this->actingAs($client)->post('/phpmyadmin/sso')->assertForbidden();
+
+        // Admin POST sets HttpOnly cookie and redirects to /phpmyadmin/signon.php without query token
+        $tmpDir = sys_get_temp_dir().'/lc_pma_test_'.uniqid();
+        @mkdir($tmpDir, 0700, true);
+        putenv("PMA_TMP_DIR={$tmpDir}");
+        $_ENV['PMA_TMP_DIR'] = $tmpDir;
+        $_SERVER['PMA_TMP_DIR'] = $tmpDir;
+
+        try {
+            $response = $this->actingAs($admin)->post('/phpmyadmin/sso');
+            $response->assertRedirect('/phpmyadmin/signon.php');
+            $response->assertCookie('lc_pma_sso_token');
+            $this->assertStringNotContainsString('token=', (string) $response->headers->get('Location'));
+        } finally {
+            putenv('PMA_TMP_DIR');
+            unset($_ENV['PMA_TMP_DIR'], $_SERVER['PMA_TMP_DIR']);
+            array_map('unlink', glob("{$tmpDir}/*") ?: []);
+            @rmdir($tmpDir);
+        }
+    }
+
+    public function test_foreign_or_nonexistent_ids_do_not_leak_via_422_oracle(): void
+    {
+        $client = User::where('username', 'client1')->first();
+
+        // Nonexistent domain_id should not return 422 exists error
+        $resDomain = $this->actingAs($client)->post('/databases', [
+            'db_name' => 'oracle_test_db',
+            'domain_id' => 999999,
+        ]);
+        $resDomain->assertForbidden();
+
+        // Nonexistent database_id in storeUser should return 403, not 422
+        $resUser = $this->actingAs($client)->post('/databases/users', [
+            'username' => 'oracleuser',
+            'password' => 'StrongPass123!',
+            'database_id' => 999999,
+        ]);
+        $resUser->assertForbidden();
+
+        // Nonexistent database_id in grantPrivileges should return 403, not 422
+        $resGrant = $this->actingAs($client)->post('/databases/grant', [
+            'db_username' => 'nonexistent_user',
+            'database_id' => 999999,
+        ]);
+        $resGrant->assertForbidden();
+    }
+
+    public function test_signon_template_enforces_atomic_token_consumption_and_session_regeneration(): void
+    {
+        $tpl = file_get_contents(base_path('../templates/phpmyadmin/signon.php.tpl'));
+        $this->assertNotFalse($tpl);
+        $this->assertStringContainsString('rename(', $tpl);
+        $this->assertStringContainsString('session_regenerate_id(true)', $tpl);
+        $this->assertStringContainsString('session.use_strict_mode', $tpl);
+        $this->assertStringContainsString('lc_pma_sso_token', $tpl);
+        $this->assertStringNotContainsString("\$_GET['token']", $tpl);
+    }
 }

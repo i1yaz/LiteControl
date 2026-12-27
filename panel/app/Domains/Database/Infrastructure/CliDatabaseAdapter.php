@@ -51,8 +51,8 @@ class CliDatabaseAdapter implements DatabaseDriverInterface
 
     public function createUser(DatabaseUsername $username, string $password): array
     {
-        $args = ['create-user', $username->value, $password];
-        $res = $this->lcCli->run('db', $args);
+        $args = ['create-user', $username->value, '--password-stdin'];
+        $res = $this->lcCli->run('db', $args, $password."\n");
 
         if (($res['status'] ?? '') !== 'success') {
             throw new LcCliException($res['message'] ?? "Failed to create database user '{$username->value}'.", 'db', $args, $res);
@@ -85,10 +85,22 @@ class CliDatabaseAdapter implements DatabaseDriverInterface
         return $res['data'] ?? [];
     }
 
+    public function revokeUser(DatabaseUsername $username, DatabaseName $database): array
+    {
+        $args = ['revoke', $username->value, $database->value];
+        $res = $this->lcCli->run('db', $args);
+
+        if (($res['status'] ?? '') !== 'success') {
+            throw new LcCliException($res['message'] ?? "Failed to revoke privileges on '{$database->value}' from '{$username->value}'.", 'db', $args, $res);
+        }
+
+        return $res['data'] ?? [];
+    }
+
     public function changePassword(DatabaseUsername $username, string $password): array
     {
-        $args = ['password', $username->value, $password];
-        $res = $this->lcCli->run('db', $args);
+        $args = ['password', $username->value, '--password-stdin'];
+        $res = $this->lcCli->run('db', $args, $password."\n");
 
         if (($res['status'] ?? '') !== 'success') {
             throw new LcCliException($res['message'] ?? "Failed to change password for database user '{$username->value}'.", 'db', $args, $res);

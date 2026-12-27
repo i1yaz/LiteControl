@@ -180,7 +180,8 @@ it('isolates Database, DatabaseUser, and phpMyAdmin SSO endpoints across tenants
 
     $this->actingAs($other)->delete("/databases/{$database->id}")->assertForbidden();
     $this->actingAs($other)->delete("/databases/users/{$dbUser->id}")->assertForbidden();
-    $this->actingAs($other)->get('/phpmyadmin/sso')->assertForbidden();
+    $this->actingAs($other)->post('/phpmyadmin/sso')->assertForbidden();
+    $this->actingAs($admin)->get('/phpmyadmin/sso')->assertStatus(405);
 });
 
 it('blocks cross-tenant resource attachment in Database actions', function (): void {

@@ -35,6 +35,12 @@ const props = defineProps({
 const page = usePage();
 const authUser = page.props.auth?.user;
 const isAdmin = authUser?.role === 'admin';
+const csrfToken = computed(() =>
+    (page.props.csrf_token as string) ||
+    (typeof document !== 'undefined'
+        ? document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
+        : '')
+);
 
 const showCreateDbModal = shallowRef(false);
 const showCreateUserModal = shallowRef(false);
@@ -155,14 +161,22 @@ const deleteDbUser = async (id, name) => {
             subtitle="Storage Engine // MARIADB_RELATIONAL_SUBSYSTEM"
         >
             <template #actions>
-                <a
-                    href="/phpmyadmin/"
+                <form
+                    v-if="isAdmin"
+                    method="POST"
+                    action="/phpmyadmin/sso"
                     target="_blank"
-                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-theme-md bg-theme-bg-surface hover:bg-theme-border text-theme-text-secondary hover:text-theme-text-primary text-xs transition-colors border border-theme-border"
+                    class="inline"
                 >
-                    <span>{{ __('phpMyAdmin GUI') }}</span>
-                    <ExternalLink class="w-3.5 h-3.5 text-theme-text-muted" />
-                </a>
+                    <input type="hidden" name="_token" :value="csrfToken" />
+                    <button
+                        type="submit"
+                        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-theme-md bg-theme-bg-surface hover:bg-theme-border text-theme-text-secondary hover:text-theme-text-primary text-xs transition-colors border border-theme-border"
+                    >
+                        <span>{{ __('phpMyAdmin GUI') }}</span>
+                        <ExternalLink class="w-3.5 h-3.5 text-theme-text-muted" />
+                    </button>
+                </form>
 
                 <UiButton @click="showCreateDbModal = true" variant="primary">
                     <Plus class="w-4 h-4 mr-1.5 inline" />

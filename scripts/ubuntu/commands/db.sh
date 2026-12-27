@@ -5,9 +5,10 @@
 #   list
 #   create-db <db_name>
 #   delete-db <db_name>
-#   create-user <db_user> <password>
+#   create-user <db_user> <password|--password-stdin>
 #   grant <db_user> <db_name>
-#   password <db_user> <new_password>
+#   revoke <db_user> <db_name>
+#   password <db_user> <new_password|--password-stdin>
 #   delete-user <db_user>
 # ==============================================================================
 
@@ -93,12 +94,44 @@ mysql_query() {
     root_pass=$(get_secret "mysql_root_password" 2>/dev/null || echo "")
 
     if [[ -f /root/.my.cnf ]]; then
-        mysql --defaults-file=/root/.my.cnf -s -N -e "${sql}"
+        printf '%s\n' "${sql}" | mysql --defaults-file=/root/.my.cnf -s -N
     elif [[ -n "${root_pass}" ]]; then
-        mysql -u root -p"${root_pass}" -s -N -e "${sql}"
+        local tmp_cnf=""
+        local rc=0
+        tmp_cnf=$(umask 077 && mktemp /tmp/lc-mysql-cnf.XXXXXX)
+        trap '[[ -n "${tmp_cnf:-}" ]] && rm -f "${tmp_cnf}"' RETURN
+        cat > "${tmp_cnf}" <<EOF
+[client]
+user=root
+password=${root_pass}
+host=localhost
+EOF
+        chmod 600 "${tmp_cnf}"
+        printf '%s\n' "${sql}" | mysql --defaults-extra-file="${tmp_cnf}" -s -N || rc=$?
+        rm -f "${tmp_cnf}"
+        trap - RETURN
+        return "${rc}"
     else
-        mysql -u root -s -N -e "${sql}"
+        printf '%s\n' "${sql}" | mysql -u root -s -N
     fi
+}
+
+read_password_arg() {
+    local arg="${1:-}"
+    if [[ "${arg}" == "--password-stdin" ]]; then
+        local stdin_pw=""
+        IFS= read -r stdin_pw || true
+        printf '%s' "${stdin_pw}"
+    else
+        printf '%s' "${arg}"
+    fi
+}
+
+escape_mysql_grant_db() {
+    local db="$1"
+    local escaped="${db//_/\\_}"
+    escaped="${escaped//%/\\%}"
+    printf '%s' "${escaped}"
 }
 
 # Ensure metadata directory exists
@@ -220,8 +253,11 @@ cmd_db_delete_db() {
 
 cmd_db_create_user() {
     local db_user="${1:-}"
-    local password="${2:-}"
+    local password_arg="${2:-}"
     [[ -n "${db_user}" ]] || emit_error "Missing database username."
+    [[ -n "${password_arg}" ]] || emit_error "Missing database user password."
+    local password
+    password=$(read_password_arg "${password_arg}")
     [[ -n "${password}" ]] || emit_error "Missing database user password."
     validate_db_user "${db_user}"
 
@@ -233,9 +269,9 @@ cmd_db_create_user() {
         emit_error "Database user '${db_user}' already exists."
     fi
 
-    # Escape single quotes in password for SQL statement
+    # Enable NO_BACKSLASH_ESCAPES so backslashes are literal, then double single quotes only.
     local escaped_pw="${password//\'/\'\'}"
-    local sql="CREATE USER IF NOT EXISTS '${db_user}'@'localhost' IDENTIFIED BY '${escaped_pw}'; FLUSH PRIVILEGES;"
+    local sql="SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_BACKSLASH_ESCAPES'); CREATE USER IF NOT EXISTS '${db_user}'@'localhost' IDENTIFIED BY '${escaped_pw}'; FLUSH PRIVILEGES;"
     mysql_query "${sql}"
 
     cat > "${DB_META_DIR}/users/${db_user}.conf" <<EOF
@@ -261,7 +297,9 @@ cmd_db_grant() {
         emit_error "Cannot grant access to protected database '${db_name}'."
     fi
 
-    local sql="GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'localhost'; FLUSH PRIVILEGES;"
+    local escaped_db
+    escaped_db=$(escape_mysql_grant_db "${db_name}")
+    local sql="GRANT ALL PRIVILEGES ON \`${escaped_db}\`.* TO '${db_user}'@'localhost'; FLUSH PRIVILEGES;"
     mysql_query "${sql}"
 
     if [[ -f "${DB_META_DIR}/users/${db_user}.conf" ]]; then
@@ -273,10 +311,40 @@ cmd_db_grant() {
     emit_success "Privileges on '${db_name}' granted to '${db_user}'." "${data_json}"
 }
 
+cmd_db_revoke() {
+    local db_user="${1:-}"
+    local db_name="${2:-}"
+    [[ -n "${db_user}" ]] || emit_error "Missing database username."
+    [[ -n "${db_name}" ]] || emit_error "Missing database name."
+    validate_db_user "${db_user}"
+    validate_db_name "${db_name}"
+
+    if is_protected_db "${db_name}"; then
+        emit_error "Cannot revoke access to protected database '${db_name}'."
+    fi
+
+    local escaped_db
+    escaped_db=$(escape_mysql_grant_db "${db_name}")
+    local sql="REVOKE ALL PRIVILEGES ON \`${escaped_db}\`.* FROM '${db_user}'@'localhost'; FLUSH PRIVILEGES;"
+    mysql_query "${sql}" || true
+
+    if [[ -f "${DB_META_DIR}/users/${db_user}.conf" ]]; then
+        grep -v "^grant_${db_name}=1$" "${DB_META_DIR}/users/${db_user}.conf" > "${DB_META_DIR}/users/${db_user}.conf.tmp" || true
+        mv "${DB_META_DIR}/users/${db_user}.conf.tmp" "${DB_META_DIR}/users/${db_user}.conf"
+    fi
+
+    local data_json
+    data_json=$(printf '{"user":"%s","database":"%s"}' "$(json_escape "${db_user}")" "$(json_escape "${db_name}")")
+    emit_success "Privileges on '${db_name}' revoked from '${db_user}'." "${data_json}"
+}
+
 cmd_db_password() {
     local db_user="${1:-}"
-    local new_password="${2:-}"
+    local password_arg="${2:-}"
     [[ -n "${db_user}" ]] || emit_error "Missing database username."
+    [[ -n "${password_arg}" ]] || emit_error "Missing new password."
+    local new_password
+    new_password=$(read_password_arg "${password_arg}")
     [[ -n "${new_password}" ]] || emit_error "Missing new password."
     validate_db_user "${db_user}"
 
@@ -285,7 +353,7 @@ cmd_db_password() {
     fi
 
     local escaped_pw="${new_password//\'/\'\'}"
-    local sql="ALTER USER '${db_user}'@'localhost' IDENTIFIED BY '${escaped_pw}'; FLUSH PRIVILEGES;"
+    local sql="SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_BACKSLASH_ESCAPES'); ALTER USER '${db_user}'@'localhost' IDENTIFIED BY '${escaped_pw}'; FLUSH PRIVILEGES;"
     mysql_query "${sql}"
 
     local data_json
@@ -334,6 +402,9 @@ case "${ACTION}" in
     grant)
         cmd_db_grant "$@"
         ;;
+    revoke)
+        cmd_db_revoke "$@"
+        ;;
     password)
         cmd_db_password "$@"
         ;;
@@ -348,9 +419,10 @@ Commands:
   list                                  List all MySQL databases with size and table count
   create-db   <db_name>                 Create a new database (utf8mb4)
   delete-db   <db_name>                 Delete an existing database
-  create-user <db_user> <password>      Create a new MySQL user
-  grant       <db_user> <db_name>       Grant all privileges on db to user
-  password    <db_user> <new_password>  Change user password
+  create-user <db_user> <password|--password-stdin>      Create a new MySQL user
+  grant       <db_user> <db_name>                        Grant all privileges on db to user
+  revoke      <db_user> <db_name>                        Revoke all privileges on db from user
+  password    <db_user> <new_password|--password-stdin>  Change user password
   delete-user <db_user>                 Delete a MySQL user
 EOF
         ;;

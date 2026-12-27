@@ -14,6 +14,7 @@ final readonly class DatabaseName implements Stringable
         'sys',
         'litecontrol',
         'pdns',
+        'roundcube',
     ];
 
     public string $value;

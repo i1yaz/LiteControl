@@ -25,7 +25,7 @@ class StoreDatabaseRequest extends FormRequest
         return array_merge(
             [
                 'db_name' => ['required', 'string', 'regex:/^[a-zA-Z0-9_]{1,64}$/'],
-                'domain_id' => ['nullable', 'exists:domains,id'],
+                'domain_id' => ['nullable', 'integer'],
             ],
             $this->targetOwnerRules('user_id', requiredForAdmin: true),
         );

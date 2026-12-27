@@ -36,12 +36,6 @@ class CreateDatabaseAction
         $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
 
         $featureGate->authorize($context, PanelFeature::Databases, ipAddress: $ipAddress);
-        $quotaGate->assertCanCreate(
-            context: $context,
-            resourceType: QuotaGate::RESOURCE_DATABASES,
-            currentActiveCount: $quotaGate->activeDatabaseCount($targetUser),
-            errorField: 'db_name',
-        );
 
         if ($domainId !== null) {
             $ownsDomain = ($this->domainOwnershipChecker ?? app(DomainOwnershipCheckerInterface::class))
@@ -52,9 +46,17 @@ class CreateDatabaseAction
             }
         }
 
-        $this->databaseDriver->createDatabase($dbName);
+        return DB::transaction(function () use ($dbName, $targetUser, $actor, $domainId, $ipAddress, $context, $quotaGate) {
+            // Serialize concurrent database creations per owner to prevent TOCTOU quota bypass.
+            User::query()->whereKey($targetUser->getKey())->lockForUpdate()->first();
 
-        return DB::transaction(function () use ($dbName, $targetUser, $actor, $domainId, $ipAddress) {
+            $quotaGate->assertCanCreate(
+                context: $context,
+                resourceType: QuotaGate::RESOURCE_DATABASES,
+                currentActiveCount: $quotaGate->activeDatabaseCount($targetUser),
+                errorField: 'db_name',
+            );
+
             $database = new Database([
                 'domain_id' => $domainId,
                 'db_name' => $dbName->value,
@@ -62,6 +64,9 @@ class CreateDatabaseAction
             ]);
             $database->user_id = $targetUser->id;
             $database->save();
+
+            // Provision in MariaDB inside the transaction so a CLI failure rolls back the DB record.
+            $this->databaseDriver->createDatabase($dbName);
 
             ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
                 'user_id' => $actor->id,

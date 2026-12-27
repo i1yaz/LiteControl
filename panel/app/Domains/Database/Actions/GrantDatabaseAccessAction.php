@@ -32,6 +32,17 @@ class GrantDatabaseAccessAction
 
         $dbName = DatabaseName::fromString($database->db_name);
 
+        // Revoke privileges on previously assigned database when reassigning.
+        if ($dbUser->database_id !== null && (int) $dbUser->database_id !== (int) $database->id) {
+            $previousDb = Database::find($dbUser->database_id);
+            if ($previousDb instanceof Database) {
+                $previousDbName = DatabaseName::fromString($previousDb->db_name);
+                if (! $previousDbName->isProtected()) {
+                    $this->databaseDriver->revokeUser($username, $previousDbName);
+                }
+            }
+        }
+
         $this->databaseDriver->grantUser($username, $dbName);
 
         DB::transaction(function () use ($dbUser, $username, $database, $actor, $ipAddress) {

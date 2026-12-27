@@ -120,7 +120,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/databases/users/{dbUser}/password', [DatabaseController::class, 'updatePassword'])->middleware(['can:update,dbUser', 'feature:databases,dbUser'])->name('databases.users.password');
     Route::delete('/databases/users/{dbUser}', [DatabaseController::class, 'destroyUser'])->middleware(['can:delete,dbUser', 'feature:databases,dbUser'])->name('databases.users.destroy');
     Route::post('/databases/grant', [DatabaseController::class, 'grantPrivileges'])->middleware(['can:viewAny,App\Domains\Database\Models\Database', 'feature:databases'])->name('databases.grant');
-    Route::get('/phpmyadmin/sso', [DatabaseController::class, 'phpmyadminSso'])->middleware('can:access-phpmyadmin-sso')->name('phpmyadmin.sso');
+    Route::post('/phpmyadmin/sso', [DatabaseController::class, 'phpmyadminSso'])->middleware('can:access-phpmyadmin-sso')->name('phpmyadmin.sso');
 
     // Email Management
     Route::middleware('module:mail_core')->group(function () {

@@ -9,15 +9,21 @@ use App\Domains\Database\Actions\DeleteDatabaseAction;
 use App\Domains\Database\Actions\DeleteDatabaseUserAction;
 use App\Domains\Database\Actions\GrantDatabaseAccessAction;
 use App\Domains\Database\Contracts\DatabaseDriverInterface;
+use App\Domains\Database\Infrastructure\CliDatabaseAdapter;
+use App\Domains\Database\Listeners\CleanupUserDatabasesListener;
 use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\Database\ValueObjects\DatabaseName;
 use App\Domains\Database\ValueObjects\DatabaseUsername;
+use App\Domains\HostingPlans\Enums\PanelFeature;
 use App\Domains\HostingPlans\Models\Package;
+use App\Domains\Identity\Events\UserDeleted;
 use App\Domains\Identity\Models\User;
+use App\Support\Cli\LcCliService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use InvalidArgumentException;
 use Mockery;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class DatabaseActionsTest extends TestCase
@@ -207,5 +213,111 @@ class DatabaseActionsTest extends TestCase
             'user_id' => $this->user->id,
             'action' => 'db_user.password',
         ]);
+    }
+
+    public function test_roundcube_is_recognized_as_protected_database(): void
+    {
+        $this->assertTrue(DatabaseName::fromString('roundcube')->isProtected());
+    }
+
+    public function test_create_database_user_action_enforces_feature_gate(): void
+    {
+        $this->user->package->update([
+            'features' => [PanelFeature::Databases->value => false],
+        ]);
+        $this->user->refresh();
+
+        $driverMock = Mockery::mock(DatabaseDriverInterface::class);
+        $driverMock->shouldNotReceive('createUser');
+
+        $action = new CreateDatabaseUserAction($driverMock);
+
+        $this->expectException(HttpException::class);
+        $this->expectExceptionMessage("Feature 'MySQL Databases' is not enabled");
+
+        $action->handle(
+            DatabaseUsername::fromString('testuser_blocked'),
+            'secret1234',
+            $this->user,
+            $this->user
+        );
+    }
+
+    public function test_grant_database_access_revokes_previous_database_on_reassignment(): void
+    {
+        $secondDb = Database::forceCreate([
+            'user_id' => $this->user->id,
+            'db_name' => 'testuser_second',
+            'size_bytes' => 0,
+        ]);
+
+        $driverMock = Mockery::mock(DatabaseDriverInterface::class);
+        $driverMock->shouldReceive('revokeUser')
+            ->once()
+            ->with(
+                Mockery::on(fn (DatabaseUsername $u) => $u->value === 'testuser_dbuser'),
+                Mockery::on(fn (DatabaseName $n) => $n->value === 'testuser_app')
+            )
+            ->andReturn([]);
+        $driverMock->shouldReceive('grantUser')
+            ->once()
+            ->with(
+                Mockery::on(fn (DatabaseUsername $u) => $u->value === 'testuser_dbuser'),
+                Mockery::on(fn (DatabaseName $n) => $n->value === 'testuser_second')
+            )
+            ->andReturn([]);
+
+        $action = new GrantDatabaseAccessAction($driverMock);
+        $action->handle(DatabaseUsername::fromString('testuser_dbuser'), $secondDb, $this->user);
+
+        $this->databaseUser->refresh();
+        $this->assertSame($secondDb->id, $this->databaseUser->database_id);
+    }
+
+    public function test_cleanup_user_databases_listener_deprovisions_mariadb_users_and_non_protected_databases(): void
+    {
+        Database::forceCreate([
+            'user_id' => $this->user->id,
+            'db_name' => 'roundcube',
+            'size_bytes' => 0,
+        ]);
+
+        $driverMock = Mockery::mock(DatabaseDriverInterface::class);
+        $driverMock->shouldReceive('deleteUser')
+            ->once()
+            ->with(Mockery::on(fn (DatabaseUsername $u) => $u->value === 'testuser_dbuser'))
+            ->andReturn([]);
+        $driverMock->shouldReceive('deleteDatabase')
+            ->once()
+            ->with(Mockery::on(fn (DatabaseName $n) => $n->value === 'testuser_app'))
+            ->andReturn([]);
+
+        $listener = new CleanupUserDatabasesListener($driverMock);
+        $listener->handle(new UserDeleted($this->user->id, $this->user->username));
+
+        $this->assertDatabaseMissing('databases', ['user_id' => $this->user->id]);
+        $this->assertDatabaseMissing('database_users', ['user_id' => $this->user->id]);
+    }
+
+    public function test_cli_database_adapter_uses_password_stdin_and_revoke(): void
+    {
+        $cliMock = Mockery::mock(LcCliService::class);
+        $cliMock->shouldReceive('run')
+            ->once()
+            ->with('db', ['create-user', 'testuser_u1', '--password-stdin'], "Abcd1234\\' ; SELECT 1; -- \n")
+            ->andReturn(['status' => 'success', 'data' => []]);
+        $cliMock->shouldReceive('run')
+            ->once()
+            ->with('db', ['password', 'testuser_u1', '--password-stdin'], "NewPass\\'123\n")
+            ->andReturn(['status' => 'success', 'data' => []]);
+        $cliMock->shouldReceive('run')
+            ->once()
+            ->with('db', ['revoke', 'testuser_u1', 'testuser_app'])
+            ->andReturn(['status' => 'success', 'data' => []]);
+
+        $adapter = new CliDatabaseAdapter($cliMock);
+        $adapter->createUser(DatabaseUsername::fromString('testuser_u1'), "Abcd1234\\' ; SELECT 1; -- ");
+        $adapter->changePassword(DatabaseUsername::fromString('testuser_u1'), "NewPass\\'123");
+        $adapter->revokeUser(DatabaseUsername::fromString('testuser_u1'), DatabaseName::fromString('testuser_app'));
     }
 }

@@ -7,8 +7,11 @@ use App\Domains\Database\Models\Database;
 use App\Domains\Database\Models\DatabaseUser;
 use App\Domains\Database\ValueObjects\DatabaseName;
 use App\Domains\Database\ValueObjects\DatabaseUsername;
+use App\Domains\HostingPlans\Enums\PanelFeature;
+use App\Domains\HostingPlans\Services\FeatureGate;
 use App\Domains\Identity\Models\User;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\ValueObjects\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
@@ -16,7 +19,8 @@ class CreateDatabaseUserAction
 {
     public function __construct(
         protected DatabaseDriverInterface $databaseDriver,
-        protected ?AuditLoggerInterface $auditLogger = null
+        protected ?AuditLoggerInterface $auditLogger = null,
+        protected ?FeatureGate $featureGate = null,
     ) {}
 
     /**
@@ -30,10 +34,14 @@ class CreateDatabaseUserAction
         ?int $databaseId = null,
         ?string $ipAddress = null
     ): DatabaseUser {
+        $context = new TenantContext(actor: $actor, owner: $targetUser);
+        ($this->featureGate ?? app(FeatureGate::class))
+            ->authorize($context, PanelFeature::Databases, ipAddress: $ipAddress);
+
         $database = null;
         if ($databaseId !== null) {
-            $database = Database::findOrFail($databaseId);
-            if (! $database->isOwnedBy($targetUser)) {
+            $database = Database::find($databaseId);
+            if (! $database instanceof Database || ! $database->isOwnedBy($targetUser)) {
                 throw new AuthorizationException('Selected database does not belong to the target owner.');
             }
         }

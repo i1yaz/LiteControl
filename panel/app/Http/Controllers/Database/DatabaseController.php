@@ -21,6 +21,7 @@ use App\Exceptions\System\LcCliException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Database\StoreDatabaseRequest;
 use App\Http\Requests\Database\StoreDatabaseUserRequest;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -51,12 +52,18 @@ class DatabaseController extends Controller
             ->latest()
             ->get();
 
-        // Fetch real-time sizes from DatabaseDriverInterface
+        // Fetch real-time sizes from DatabaseDriverInterface, scoped strictly to visible databases
+        $visibleDbNames = array_flip($databases->pluck('db_name')->all());
         $liveDbMap = [];
         try {
             $cliData = $this->databaseDriver->listDatabases();
             foreach ($cliData as $dbItem) {
-                $liveDbMap[$dbItem['name'] ?? ''] = [
+                $name = $dbItem['name'] ?? '';
+                if ($name === '' || ! isset($visibleDbNames[$name])) {
+                    continue;
+                }
+
+                $liveDbMap[$name] = [
                     'size_bytes' => $dbItem['size_bytes'] ?? 0,
                     'size_human' => $dbItem['size_human'] ?? '0 B',
                     'tables' => $dbItem['tables'] ?? 0,
@@ -175,11 +182,15 @@ class DatabaseController extends Controller
     {
         $validated = $request->validate([
             'db_username' => ['required', 'string'],
-            'database_id' => ['required', 'exists:databases,id'],
+            'database_id' => ['required', 'integer'],
         ]);
 
-        $database = Database::findOrFail($validated['database_id']);
-        $dbUser = DatabaseUser::where('db_username', $validated['db_username'])->firstOrFail();
+        $database = Database::find($validated['database_id']);
+        $dbUser = DatabaseUser::where('db_username', $validated['db_username'])->first();
+
+        if (! $database instanceof Database || ! $dbUser instanceof DatabaseUser) {
+            throw new AuthorizationException('You are not authorized to manage the specified database resources.');
+        }
 
         Gate::authorize('update', $database);
         Gate::authorize('update', $dbUser);
@@ -209,7 +220,7 @@ class DatabaseController extends Controller
         Gate::authorize('update', $dbUser);
 
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:8'],
+            'password' => ['required', 'string', 'min:8', 'not_regex:/\x00/'],
         ]);
 
         try {
@@ -243,9 +254,9 @@ class DatabaseController extends Controller
     }
 
     /**
-     * Issue a short-lived single-use SSO token and redirect to phpMyAdmin signon.
+     * Issue a short-lived single-use SSO token via HttpOnly cookie and redirect to phpMyAdmin signon.
      */
-    public function phpmyadminSso()
+    public function phpmyadminSso(Request $request)
     {
         Gate::authorize('access-phpmyadmin-sso');
 
@@ -263,6 +274,18 @@ class DatabaseController extends Controller
 
         @chmod($tokenFile, 0600);
 
-        return redirect()->away('/phpmyadmin/signon.php?token='.$token);
+        $ssoCookie = cookie(
+            name: 'lc_pma_sso_token',
+            value: $token,
+            minutes: 1,
+            path: '/phpmyadmin',
+            domain: null,
+            secure: $request->isSecure(),
+            httpOnly: true,
+            raw: false,
+            sameSite: 'strict',
+        );
+
+        return redirect()->away('/phpmyadmin/signon.php')->withCookie($ssoCookie);
     }
 }
