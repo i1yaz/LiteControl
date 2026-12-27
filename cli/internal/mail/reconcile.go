@@ -106,6 +106,9 @@ func Reconcile(ctx context.Context, opts ReconcileOptions) (ReconcileResult, err
 		return ReconcileResult{}, fmt.Errorf("read mail state: %w", err)
 	}
 
+	var validationWarnings []ReconcileWarning
+	state, validationWarnings = validateReconcileState(rootDir, state)
+
 	dovecotSeries := opts.DovecotSeries
 	if dovecotSeries == "" && (scope == "all" || scope == "sni") {
 		if verOut, err := runner.Run(ctx, "dovecot", "--version"); err == nil {
@@ -119,7 +122,8 @@ func Reconcile(ctx context.Context, opts ReconcileOptions) (ReconcileResult, err
 	}
 
 	var ops []*stagedOp
-	warnings := make([]ReconcileWarning, 0)
+	warnings := make([]ReconcileWarning, 0, len(validationWarnings))
+	warnings = append(warnings, validationWarnings...)
 	var tempArtifacts []string
 	defer func() {
 		for _, f := range tempArtifacts {
@@ -216,6 +220,15 @@ func Reconcile(ctx context.Context, opts ReconcileOptions) (ReconcileResult, err
 				continue
 			}
 			fileName := dom.Domain + ".conf"
+			sniTarget := filepath.Clean(filepath.Join(sniDir, fileName))
+			if !isStrictlyUnder(sniTarget, filepath.Clean(sniDir)) {
+				warnings = append(warnings, ReconcileWarning{
+					Code:    "invalid_sni_path",
+					Domain:  dom.Domain,
+					Message: fmt.Sprintf("rejected Dovecot SNI path escaping %s", sniDir),
+				})
+				continue
+			}
 			desiredSniFiles[fileName] = true
 			confContent := renderDovecotSniConf(dom.Domain, dom.EffectiveMailHost(), pair, dovecotSeries)
 			stageWrite("etc/dovecot/conf.d/sni/"+fileName, []byte(confContent), 0o644, "dovecot")
@@ -518,12 +531,134 @@ func renderRspamdSettings(state ReconcileState) string {
 	return b.String()
 }
 
+func validateStrictHostname(raw string) error {
+	if raw != strings.TrimSpace(raw) {
+		return fmt.Errorf("invalid hostname %q: contains leading or trailing whitespace", raw)
+	}
+	return ValidateHostname(raw)
+}
+
+// validateReconcileState treats all DB-sourced state rows as untrusted input across
+// the litecontrol -> root privilege boundary, rejecting any malformed domains,
+// hostnames, selectors, or escaping DKIM key paths before rendering or staging files.
+func validateReconcileState(rootDir string, state ReconcileState) (ReconcileState, []ReconcileWarning) {
+	warnings := make([]ReconcileWarning, 0)
+
+	validDomains := make([]MailDomainState, 0, len(state.Domains))
+	validCerts := make(map[string]CertPair, len(state.Certs))
+	for _, d := range state.Domains {
+		if err := validateStrictHostname(d.Domain); err != nil {
+			warnings = append(warnings, ReconcileWarning{
+				Code:    "invalid_domain_state",
+				Domain:  d.Domain,
+				Message: fmt.Sprintf("skipping invalid mail domain from DB: %v", err),
+			})
+			continue
+		}
+		if d.MailHostname != "" {
+			if err := validateStrictHostname(d.MailHostname); err != nil {
+				warnings = append(warnings, ReconcileWarning{
+					Code:    "invalid_domain_state",
+					Domain:  d.Domain,
+					Message: fmt.Sprintf("skipping mail domain with invalid mail_hostname from DB: %v", err),
+				})
+				continue
+			}
+		}
+		mailHost := d.EffectiveMailHost()
+		if err := validateStrictHostname(mailHost); err != nil {
+			warnings = append(warnings, ReconcileWarning{
+				Code:    "invalid_domain_state",
+				Domain:  d.Domain,
+				Message: fmt.Sprintf("skipping mail domain with invalid effective mail host from DB: %v", err),
+			})
+			continue
+		}
+		validDomains = append(validDomains, d)
+		if pair, ok := state.Certs[d.Domain]; ok {
+			validCerts[d.Domain] = pair
+		}
+	}
+
+	dkimDir := filepath.Clean(filepath.Join(rootDir, "var", "lib", "rspamd", "dkim"))
+	realDkimDir, realDkimDirErr := filepath.EvalSymlinks(dkimDir)
+
+	validKeys := make([]DkimKeyState, 0, len(state.DkimKeys))
+	for _, k := range state.DkimKeys {
+		if err := validateStrictHostname(k.Domain); err != nil {
+			warnings = append(warnings, ReconcileWarning{
+				Code:     "invalid_dkim_key_state",
+				Domain:   k.Domain,
+				Selector: k.Selector,
+				Message:  fmt.Sprintf("skipping DKIM key with invalid domain from DB: %v", err),
+			})
+			continue
+		}
+		if !validDkimSelectorRe.MatchString(k.Selector) {
+			warnings = append(warnings, ReconcileWarning{
+				Code:     "invalid_dkim_key_state",
+				Domain:   k.Domain,
+				Selector: k.Selector,
+				Message:  fmt.Sprintf("skipping DKIM key with invalid selector %q from DB", k.Selector),
+			})
+			continue
+		}
+
+		keyPath := k.PrivateKeyPath
+		if keyPath == "" {
+			keyPath = fmt.Sprintf("/var/lib/rspamd/dkim/%s.%s.key", k.Domain, k.Selector)
+		}
+		checkPath := filepath.Clean(keyPath)
+		if rootDir != string(os.PathSeparator) && strings.HasPrefix(keyPath, "/") {
+			checkPath = filepath.Clean(filepath.Join(rootDir, filepath.FromSlash(strings.TrimPrefix(keyPath, "/"))))
+		}
+		if !isStrictlyUnder(checkPath, dkimDir) {
+			warnings = append(warnings, ReconcileWarning{
+				Code:     "invalid_dkim_key_state",
+				Domain:   k.Domain,
+				Selector: k.Selector,
+				Message:  fmt.Sprintf("skipping DKIM key with private_key_path %q escaping %s", keyPath, dkimDir),
+			})
+			continue
+		}
+		if err := rejectSymlink(checkPath); err != nil {
+			warnings = append(warnings, ReconcileWarning{
+				Code:     "invalid_dkim_key_state",
+				Domain:   k.Domain,
+				Selector: k.Selector,
+				Message:  fmt.Sprintf("skipping DKIM key symlink at %q: %v", keyPath, err),
+			})
+			continue
+		}
+		if realDkimDirErr == nil {
+			if realKey, err := filepath.EvalSymlinks(checkPath); err == nil {
+				if !isStrictlyUnder(realKey, realDkimDir) {
+					warnings = append(warnings, ReconcileWarning{
+						Code:     "invalid_dkim_key_state",
+						Domain:   k.Domain,
+						Selector: k.Selector,
+						Message:  fmt.Sprintf("skipping DKIM key whose resolved path %q escapes %s", realKey, realDkimDir),
+					})
+					continue
+				}
+			}
+		}
+
+		validKeys = append(validKeys, k)
+	}
+
+	state.Domains = validDomains
+	state.DkimKeys = validKeys
+	state.Certs = validCerts
+	return state, warnings
+}
+
 func renderRspamdRatelimitMap(state ReconcileState) string {
 	var b strings.Builder
 	b.WriteString("# Managed by LiteControl lc-mail reconcile\n")
 	domains := make([]MailDomainState, 0, len(state.Domains))
 	for _, d := range state.Domains {
-		if d.Active && d.OutboundHourlyLimit > 0 {
+		if d.Active && d.OutboundHourlyLimit > 0 && validateStrictHostname(d.Domain) == nil {
 			domains = append(domains, d)
 		}
 	}

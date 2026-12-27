@@ -109,6 +109,8 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 		}
 	}
 
+	rspamdUser := detectRspamdUser(ctx, runner)
+
 	tplData := TemplateData{
 		Hostname:       opts.Hostname,
 		DBHost:         dbHost,
@@ -120,7 +122,7 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 		DovecotSeries:  caps.DovecotSeries,
 		PasswordScheme: caps.PasswordScheme,
 		RedisBinary:    redisBin,
-		RspamdUser:     "_rspamd",
+		RspamdUser:     rspamdUser,
 	}
 
 	files, err := RenderAllConfigs(tplData)
@@ -177,6 +179,15 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 		}
 	}
 
+	// Ensure any pre-existing lc-rspamd-redis runtime directory (e.g. from a prior User=root install)
+	// is owned by the unprivileged Rspamd user so restarts succeed cleanly.
+	redisRunDir := filepath.Join(rootDir, "run", "lc-rspamd-redis")
+	if _, err := os.Stat(redisRunDir); err == nil {
+		if _, err := runner.Run(ctx, "chown", "-R", tplData.RspamdUser+":"+tplData.RspamdUser, redisRunDir); err != nil {
+			return InstallResult{}, fmt.Errorf("chown %s run/lc-rspamd-redis: %w", tplData.RspamdUser, err)
+		}
+	}
+
 	sniMapPath := filepath.Join(rootDir, "etc", "postfix", "vmail_ssl.map")
 	if _, err := os.Stat(sniMapPath); os.IsNotExist(err) {
 		if err := WriteFileAtomic(sniMapPath, []byte("# Managed by LiteControl lc-mail\n"), 0o644); err != nil {
@@ -187,6 +198,13 @@ func InstallCore(ctx context.Context, opts InstallOptions) (InstallResult, error
 	selectorMapPath := filepath.Join(rootDir, "etc", "rspamd", "local.d", "lc_dkim_selectors.map")
 	if _, err := os.Stat(selectorMapPath); os.IsNotExist(err) {
 		if err := WriteFileAtomic(selectorMapPath, []byte("# Managed by LiteControl lc-mail\n"), 0o644); err != nil {
+			return InstallResult{}, err
+		}
+	}
+
+	ratelimitMapPath := filepath.Join(rootDir, "etc", "rspamd", "local.d", "lc_ratelimits.map")
+	if _, err := os.Stat(ratelimitMapPath); os.IsNotExist(err) {
+		if err := WriteFileAtomic(ratelimitMapPath, []byte("# Managed by LiteControl lc-mail\n"), 0o644); err != nil {
 			return InstallResult{}, err
 		}
 	}
@@ -330,6 +348,15 @@ func ensureVmailUser(ctx context.Context, rootDir string, runner CommandRunner) 
 	return nil
 }
 
+func detectRspamdUser(ctx context.Context, runner CommandRunner) string {
+	for _, candidate := range []string{"_rspamd", "rspamd"} {
+		if _, err := runner.Run(ctx, "id", "-u", candidate); err == nil {
+			return candidate
+		}
+	}
+	return "_rspamd"
+}
+
 func detectRedisBinary(runner CommandRunner) (string, error) {
 	for _, candidate := range []string{"redis-server", "valkey-server"} {
 		if p, err := runner.LookPath(candidate); err == nil && p != "" {
@@ -372,29 +399,28 @@ func ensureReadonlyDBUser(ctx context.Context, runner CommandRunner, dbHost, dbN
 		hosts = append(hosts, "127.0.0.1")
 	}
 
-	escUser := escapeSQLString(dbUser)
-	escPass := escapeSQLString(dbPassword)
+	escUser := escapeSQLSingleQuotes(dbUser)
+	escPass := escapeSQLSingleQuotes(dbPassword)
 	escDB := strings.ReplaceAll(dbName, "`", "``")
 
 	var b strings.Builder
+	b.WriteString("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_BACKSLASH_ESCAPES');\n")
 	for _, h := range hosts {
-		escHost := escapeSQLString(h)
-		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
-		fmt.Fprintf(&b, "ALTER USER '%s'@'%s' IDENTIFIED BY '%s'; ", escUser, escHost, escPass)
+		escHost := escapeSQLSingleQuotes(h)
+		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS '%s'@'%s' IDENTIFIED BY '%s';\n", escUser, escHost, escPass)
+		fmt.Fprintf(&b, "ALTER USER '%s'@'%s' IDENTIFIED BY '%s';\n", escUser, escHost, escPass)
 		for _, view := range mailReadonlyViews {
-			fmt.Fprintf(&b, "GRANT SELECT ON `%s`.`%s` TO '%s'@'%s'; ", escDB, view, escUser, escHost)
+			fmt.Fprintf(&b, "GRANT SELECT ON `%s`.`%s` TO '%s'@'%s';\n", escDB, view, escUser, escHost)
 		}
 	}
-	b.WriteString("FLUSH PRIVILEGES;")
+	b.WriteString("FLUSH PRIVILEGES;\n")
 
-	if _, err := runner.Run(ctx, dbBin, "-u", "root", "-e", b.String()); err != nil {
+	if _, err := runner.RunWithStdin(ctx, b.String(), dbBin, "-u", "root"); err != nil {
 		return fmt.Errorf("provision read-only mail DB user %s@%s: %w", dbUser, dbHost, err)
 	}
 	return nil
 }
 
-func escapeSQLString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	return s
+func escapeSQLSingleQuotes(s string) string {
+	return strings.ReplaceAll(s, `'`, `''`)
 }

@@ -10,14 +10,29 @@ import (
 )
 
 type fakeRunner struct {
-	calls    []string
-	handlers map[string]func(args ...string) (string, error)
-	binaries map[string]string
+	calls     []string
+	stdinData []string
+	handlers  map[string]func(args ...string) (string, error)
+	binaries  map[string]string
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	key := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, strings.TrimSpace(key))
+
+	if fn, ok := f.handlers[strings.TrimSpace(key)]; ok {
+		return fn(args...)
+	}
+	if fn, ok := f.handlers[name]; ok {
+		return fn(args...)
+	}
+	return "", nil
+}
+
+func (f *fakeRunner) RunWithStdin(_ context.Context, stdin string, name string, args ...string) (string, error) {
+	key := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, strings.TrimSpace(key))
+	f.stdinData = append(f.stdinData, stdin)
 
 	if fn, ok := f.handlers[strings.TrimSpace(key)]; ok {
 		return fn(args...)
@@ -242,12 +257,28 @@ func TestInstallCoreAndUninstallCore(t *testing.T) {
 		t.Fatalf("expected post-install reconcile to be called")
 	}
 
-	// Verify SELinux restorecon -RF and validation gates ran
+	// Verify SELinux restorecon -RF, validation gates, and stdin-piped DB provisioning ran
 	joinedCalls := strings.Join(runner.calls, "\n")
-	for _, want := range []string{
+	if strings.Contains(joinedCalls, "IDENTIFIED BY") {
+		t.Errorf("DB password SQL must never appear in command argv; calls:\n%s", joinedCalls)
+	}
+	for _, call := range runner.calls {
+		if strings.Contains(call, "mariadb") && strings.Contains(call, " -e ") {
+			t.Errorf("ensureReadonlyDBUser must pipe SQL over stdin instead of -e; call: %s", call)
+		}
+	}
+	joinedStdin := strings.Join(runner.stdinData, "\n")
+	for _, wantStdin := range []string{
+		"NO_BACKSLASH_ESCAPES",
 		"CREATE USER IF NOT EXISTS 'lc_mail_ro'@'127.0.0.1' IDENTIFIED BY 'ro-secret'",
 		"ALTER USER 'lc_mail_ro'@'127.0.0.1' IDENTIFIED BY 'ro-secret'",
 		"GRANT SELECT ON `litecontrol`.`v_dovecot_users` TO 'lc_mail_ro'@'127.0.0.1'",
+	} {
+		if !strings.Contains(joinedStdin, wantStdin) {
+			t.Errorf("expected SQL %q on stdin; got:\n%s", wantStdin, joinedStdin)
+		}
+	}
+	for _, want := range []string{
 		"chown -R vmail:vmail",
 		"chown -R root:postfix",
 		"chown root:dovecot",
@@ -292,5 +323,106 @@ func TestInstallCoreAndUninstallCore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(rootDir, "var", "vmail")); !os.IsNotExist(err) {
 		t.Fatalf("expected /var/vmail to be removed with --purge-data")
+	}
+}
+
+func TestSecurityHardeningTemplates(t *testing.T) {
+	files, err := RenderAllConfigs(TemplateData{
+		Hostname:       "mail.example.com",
+		DBHost:         "127.0.0.1",
+		DBName:         "litecontrol",
+		DBUser:         "lc_mail_ro",
+		DBPassword:     "secret",
+		DovecotSeries:  Dovecot24,
+		PasswordScheme: SchemeArgon2ID,
+		RedisBinary:    "/usr/bin/redis-server",
+		RspamdUser:     "_rspamd",
+	})
+	if err != nil {
+		t.Fatalf("RenderAllConfigs failed: %v", err)
+	}
+
+	byPath := make(map[string]RenderedFile, len(files))
+	for _, f := range files {
+		byPath[f.RelPath] = f
+	}
+
+	// Finding 1: Postfix port 25 SASL disabled, sender mismatch enforced globally,
+	// permit_sasl_authenticated & permit_mynetworks omitted from main.cf.
+	mainCF := byPath["etc/postfix/main.cf"].Content
+	if !strings.Contains(mainCF, "smtpd_sasl_auth_enable = no") {
+		t.Errorf("main.cf must disable SASL auth on port 25 (smtpd_sasl_auth_enable = no)")
+	}
+	if strings.Contains(mainCF, "smtpd_sasl_auth_enable = yes") {
+		t.Errorf("main.cf must not enable SASL auth globally")
+	}
+	if !strings.Contains(mainCF, "smtpd_sender_restrictions = reject_sender_login_mismatch") {
+		t.Errorf("main.cf must enforce smtpd_sender_restrictions = reject_sender_login_mismatch")
+	}
+	if strings.Contains(mainCF, "permit_sasl_authenticated") {
+		t.Errorf("main.cf must omit permit_sasl_authenticated from port 25 smtpd_recipient_restrictions")
+	}
+	if strings.Contains(mainCF, "permit_mynetworks") {
+		t.Errorf("main.cf must omit permit_mynetworks from port 25 smtpd_recipient_restrictions")
+	}
+
+	// master.cf keeps SASL + sender mismatch + Rspamd milter on submission (587) & smtps (465).
+	masterCF := byPath["etc/postfix/master.cf"].Content
+	for _, want := range []string{
+		"-o smtpd_sasl_auth_enable=yes",
+		"-o smtpd_sender_restrictions=reject_sender_login_mismatch",
+		"-o smtpd_recipient_restrictions=permit_sasl_authenticated,reject",
+		"-o smtpd_milters=inet:127.0.0.1:11332",
+	} {
+		if strings.Count(masterCF, want) < 2 {
+			t.Errorf("master.cf must include %q on both submission and smtps", want)
+		}
+	}
+
+	// Finding 2: lc-rspamd-redis runs unprivileged as _rspamd with systemd sandboxing
+	// and dangerous Redis commands disabled.
+	redisSvc := byPath["etc/systemd/system/lc-rspamd-redis.service"].Content
+	if strings.Contains(redisSvc, "User=root") {
+		t.Errorf("lc-rspamd-redis.service must never run as User=root")
+	}
+	for _, want := range []string{
+		"User=_rspamd",
+		"Group=_rspamd",
+		"NoNewPrivileges=true",
+		"ProtectSystem=strict",
+		"ProtectHome=true",
+		"PrivateTmp=true",
+	} {
+		if !strings.Contains(redisSvc, want) {
+			t.Errorf("lc-rspamd-redis.service missing %q", want)
+		}
+	}
+
+	redisConf := byPath["etc/lc-rspamd-redis/redis.conf"].Content
+	for _, cmd := range []string{"CONFIG", "SAVE", "BGSAVE", "MODULE", "SLAVEOF", "REPLICAOF", "DEBUG"} {
+		want := fmt.Sprintf(`rename-command %s ""`, cmd)
+		if !strings.Contains(redisConf, want) {
+			t.Errorf("lc-rspamd-redis redis.conf missing %q", want)
+		}
+	}
+
+	// Finding 6: ratelimit.conf wires lc_ratelimits.map via custom_keywords Lua loader
+	// while keeping default fallback buckets.
+	ratelimitConf := byPath["etc/rspamd/local.d/ratelimit.conf"].Content
+	if !strings.Contains(ratelimitConf, "lc_ratelimits.map") {
+		t.Errorf("ratelimit.conf must reference lc_ratelimits.map")
+	}
+	if !strings.Contains(ratelimitConf, `custom_keywords = "/etc/rspamd/local.d/lc_ratelimits.lua";`) {
+		t.Errorf("ratelimit.conf must wire custom_keywords to /etc/rspamd/local.d/lc_ratelimits.lua")
+	}
+	if !strings.Contains(ratelimitConf, "user = {") || !strings.Contains(ratelimitConf, "local_uid = {") {
+		t.Errorf("ratelimit.conf must preserve default user and local_uid fallback buckets")
+	}
+	ratelimitLua, ok := byPath["etc/rspamd/local.d/lc_ratelimits.lua"]
+	if !ok {
+		t.Fatalf("missing rendered etc/rspamd/local.d/lc_ratelimits.lua")
+	}
+	if !strings.Contains(ratelimitLua.Content, "/etc/rspamd/local.d/lc_ratelimits.map") {
+		t.Errorf("lc_ratelimits.lua must load /etc/rspamd/local.d/lc_ratelimits.map")
 	}
 }

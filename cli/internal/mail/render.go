@@ -51,6 +51,7 @@ func RenderAllConfigs(data TemplateData) ([]RenderedFile, error) {
 		{relPath: "etc/rspamd/local.d/dkim_signing.conf", name: "rspamd-dkim", tpl: rspamdDkimSigningTpl, mode: 0o644},
 		{relPath: "etc/rspamd/local.d/redis.conf", name: "rspamd-redis", tpl: rspamdRedisTpl, mode: 0o644},
 		{relPath: "etc/rspamd/local.d/ratelimit.conf", name: "rspamd-ratelimit", tpl: rspamdRatelimitTpl, mode: 0o644},
+		{relPath: "etc/rspamd/local.d/lc_ratelimits.lua", name: "rspamd-ratelimit-lua", tpl: rspamdRatelimitLuaTpl, mode: 0o644},
 		{relPath: "etc/rspamd/local.d/worker-proxy.inc", name: "rspamd-worker-proxy", tpl: rspamdWorkerProxyTpl, mode: 0o644},
 		{relPath: "etc/rspamd/local.d/worker-normal.inc", name: "rspamd-worker-normal", tpl: rspamdWorkerNormalTpl, mode: 0o644},
 		{relPath: "etc/rspamd/local.d/worker-controller.inc", name: "rspamd-worker-controller", tpl: rspamdWorkerControllerTpl, mode: 0o644},

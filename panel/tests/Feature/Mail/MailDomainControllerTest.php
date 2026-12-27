@@ -193,7 +193,7 @@ it('allows owner to update domain defaults and forbids other tenants', function 
         ->put("/email/domains/{$mailDomain->id}", [
             'default_quota_mb' => 4096,
             'max_accounts' => 75,
-            'outbound_hourly_limit' => 350,
+            'outbound_hourly_limit' => 150,
             'active' => false,
         ])
         ->assertRedirect();
@@ -202,7 +202,7 @@ it('allows owner to update domain defaults and forbids other tenants', function 
         'id' => $mailDomain->id,
         'default_quota_mb' => 4096,
         'max_accounts' => 75,
-        'outbound_hourly_limit' => 350,
+        'outbound_hourly_limit' => 150,
         'active' => false,
     ]);
 });
@@ -544,4 +544,153 @@ it('allows admins only to assign the server shared mail hostname and protects sh
     Queue::assertPushed(PurgeMailDomainJob::class, fn (PurgeMailDomainJob $job): bool => $job->domain === 'shared-client.org' && $job->deleteSsl === false);
 
     \Illuminate\Support\Facades\Cache::forget('mail_core_hostname');
+});
+
+it('prevents parent-domain tenant from claiming a mail_hostname colliding with another tenant subdomain or mail_hostname and protects TLS on delete', function () {
+    $tenantA = User::factory()->create(['username' => 'parentowner', 'role' => 'user']);
+    $tenantB = User::factory()->create(['username' => 'subowner', 'role' => 'user']);
+
+    Domain::forceCreate([
+        'user_id' => $tenantA->id,
+        'domain' => 'corp-collision.org',
+        'type' => 'primary',
+        'document_root' => '/home/a/corp-collision.org',
+        'php_version' => '8.3',
+        'status' => 'active',
+    ]);
+
+    Domain::forceCreate([
+        'user_id' => $tenantB->id,
+        'domain' => 'sub.corp-collision.org',
+        'type' => 'primary',
+        'document_root' => '/home/b/sub.corp-collision.org',
+        'php_version' => '8.3',
+        'status' => 'active',
+    ]);
+
+    // Tenant A cannot claim mail.sub.corp-collision.org because Tenant B owns sub.corp-collision.org
+    $this->actingAs($tenantA)
+        ->post('/email/domains', [
+            'domain' => 'corp-collision.org',
+            'mail_subdomain' => 'mail.sub',
+        ])
+        ->assertSessionHasErrors('mail_subdomain');
+
+    $this->assertDatabaseMissing('mail_domains', ['domain' => 'corp-collision.org']);
+
+    // Tenant B enables sub.corp-collision.org with mail.sub.corp-collision.org
+    $this->actingAs($tenantB)
+        ->post('/email/domains', [
+            'domain' => 'sub.corp-collision.org',
+            'mail_subdomain' => 'mail',
+        ])
+        ->assertRedirect();
+
+    // Even if another domain tries to reuse the exact same mail_hostname, it is rejected
+    $this->actingAs($tenantA)
+        ->post('/email/domains', [
+            'domain' => 'corp-collision.org',
+            'mail_subdomain' => 'mail.sub',
+        ])
+        ->assertSessionHasErrors('mail_subdomain');
+
+    // Defense-in-depth: if two legacy records ever shared a mail_hostname, deleting one must NOT delete SSL
+    $legacyCollision = MailDomain::forceCreate([
+        'user_id' => $tenantA->id,
+        'domain' => 'corp-collision.org',
+        'mail_hostname' => 'mail.sub.corp-collision.org',
+        'uses_shared_mail_host' => false,
+        'ownership_source' => 'webserver',
+        'active' => true,
+    ]);
+
+    $this->actingAs($tenantA)
+        ->delete("/email/domains/{$legacyCollision->id}", ['delete_ssl' => true])
+        ->assertRedirect();
+
+    Queue::assertPushed(
+        PurgeMailDomainJob::class,
+        fn (PurgeMailDomainJob $job): bool => $job->domain === 'corp-collision.org' && $job->deleteSsl === false,
+    );
+
+    // PurgeMailDomainJob itself also skips removeStandaloneMailTls when another MailDomain references the host
+    $tombstone = MailPendingPurge::create([
+        'entity_type' => 'domain',
+        'domain' => 'corp-collision.org',
+        'status' => 'pending',
+        'attempts' => 0,
+    ]);
+    $driverMock = Mockery::mock(MailServerDriverInterface::class);
+    $driverMock->shouldReceive('purgeDomain')->once()->with('corp-collision.org')->andReturn([]);
+    $driverMock->shouldNotReceive('removeStandaloneMailTls');
+
+    (new PurgeMailDomainJob($tombstone->id, 'corp-collision.org', deleteSsl: true, sslHostname: 'mail.sub.corp-collision.org'))
+        ->handle($driverMock);
+});
+
+it('caps outbound_hourly_limit for non-admin tenants and enforces global ceiling for admins', function () {
+    $tenant = User::factory()->create(['username' => 'ratelimituser', 'role' => 'user']);
+    $admin = User::factory()->create(['username' => 'ratelimitadmin', 'role' => 'admin']);
+
+    Domain::forceCreate([
+        'user_id' => $tenant->id,
+        'domain' => 'limit-test.org',
+        'type' => 'primary',
+        'document_root' => '/home/u/limit-test.org',
+        'php_version' => '8.3',
+        'status' => 'active',
+    ]);
+
+    // Non-admin cannot create domain with outbound_hourly_limit > 200
+    $this->actingAs($tenant)
+        ->post('/email/domains', [
+            'domain' => 'limit-test.org',
+            'outbound_hourly_limit' => 5000,
+        ])
+        ->assertSessionHasErrors('outbound_hourly_limit');
+
+    $this->assertDatabaseMissing('mail_domains', ['domain' => 'limit-test.org']);
+
+    // Non-admin can create within ceiling (<= 200)
+    $this->actingAs($tenant)
+        ->post('/email/domains', [
+            'domain' => 'limit-test.org',
+            'outbound_hourly_limit' => 180,
+        ])
+        ->assertRedirect();
+
+    $mailDomain = MailDomain::where('domain', 'limit-test.org')->firstOrFail();
+
+    // Non-admin cannot raise outbound_hourly_limit above 200 on update
+    $this->actingAs($tenant)
+        ->put("/email/domains/{$mailDomain->id}", [
+            'default_quota_mb' => 1024,
+            'max_accounts' => 25,
+            'outbound_hourly_limit' => 500,
+            'active' => true,
+        ])
+        ->assertSessionHasErrors('outbound_hourly_limit');
+
+    expect($mailDomain->fresh()->outbound_hourly_limit)->toBe(180);
+
+    // Admin can raise up to 10000, but not above 10000
+    $this->actingAs($admin)
+        ->put("/email/domains/{$mailDomain->id}", [
+            'default_quota_mb' => 1024,
+            'max_accounts' => 25,
+            'outbound_hourly_limit' => 10001,
+            'active' => true,
+        ])
+        ->assertSessionHasErrors('outbound_hourly_limit');
+
+    $this->actingAs($admin)
+        ->put("/email/domains/{$mailDomain->id}", [
+            'default_quota_mb' => 1024,
+            'max_accounts' => 25,
+            'outbound_hourly_limit' => 2500,
+            'active' => true,
+        ])
+        ->assertRedirect();
+
+    expect($mailDomain->fresh()->outbound_hourly_limit)->toBe(2500);
 });

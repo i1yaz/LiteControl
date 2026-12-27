@@ -16,6 +16,10 @@ type fakeDkimRunner struct {
 	lastArgs   []string
 }
 
+func (f *fakeDkimRunner) RunWithStdin(ctx context.Context, _ string, name string, args ...string) (string, error) {
+	return f.Run(ctx, name, args...)
+}
+
 func (f *fakeDkimRunner) LookPath(file string) (string, error) {
 	return "/usr/bin/" + file, nil
 }

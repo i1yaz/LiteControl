@@ -194,3 +194,38 @@ it('serves DNS TXT verification challenge and enables standalone domain via HTTP
         'ownership_source' => 'dns_txt',
     ]);
 });
+
+it('refuses to issue standalone TLS if another tenant mail domain references the same mail_hostname', function () {
+    Event::fake([SslCertificateIssued::class]);
+
+    $tenantA = User::factory()->create(['username' => 'tls_collide_a', 'role' => 'user']);
+    $tenantB = User::factory()->create(['username' => 'tls_collide_b', 'role' => 'user']);
+
+    $domainB = MailDomain::forceCreate([
+        'user_id' => $tenantB->id,
+        'domain' => 'sub.collide-tls.org',
+        'mail_hostname' => 'mail.sub.collide-tls.org',
+        'uses_shared_mail_host' => false,
+        'ownership_source' => 'webserver',
+        'active' => true,
+    ]);
+
+    $domainA = MailDomain::forceCreate([
+        'user_id' => $tenantA->id,
+        'domain' => 'collide-tls.org',
+        'mail_hostname' => 'mail.sub.collide-tls.org',
+        'uses_shared_mail_host' => false,
+        'ownership_source' => 'webserver',
+        'active' => true,
+    ]);
+
+    $driver = Mockery::mock(MailServerDriverInterface::class);
+    $driver->shouldNotReceive('issueStandaloneMailTls');
+    $this->app->instance(MailServerDriverInterface::class, $driver);
+
+    expect(fn () => app(IssueStandaloneMailTlsAction::class)->execute($tenantA, $domainA))
+        ->toThrow(ValidationException::class);
+
+    Event::assertNotDispatched(SslCertificateIssued::class);
+    expect($domainB->fresh())->not->toBeNull();
+});

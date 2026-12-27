@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Mail\Jobs;
 
 use App\Domains\Mail\Contracts\MailServerDriverInterface;
+use App\Domains\Mail\Models\MailDomain;
 use App\Domains\Mail\Models\MailPendingPurge;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -44,7 +45,9 @@ class PurgeMailDomainJob implements ShouldQueue
                 $targetSslHost = is_string($this->sslHostname) && trim($this->sslHostname) !== ''
                     ? trim($this->sslHostname)
                     : "mail.{$this->domain}";
-                $mailDriver->removeStandaloneMailTls($targetSslHost);
+                if (! MailDomain::query()->referencingMailHost($targetSslHost)->exists()) {
+                    $mailDriver->removeStandaloneMailTls($targetSslHost);
+                }
             }
             $purge->delete();
         } catch (\Throwable $e) {

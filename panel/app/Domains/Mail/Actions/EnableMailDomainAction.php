@@ -15,6 +15,7 @@ use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use App\Domains\Shared\Contracts\DomainOwnershipCheckerInterface;
 use App\Domains\Shared\Events\MailDnsRecordsChanged;
 use App\Domains\Shared\ValueObjects\DomainName;
+use App\Domains\WebServer\Models\Domain as WebDomain;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -127,19 +128,35 @@ final class EnableMailDomainAction
             ]);
         }
 
+        if ($outboundHourlyLimit < 1 || $outboundHourlyLimit > MailDomain::ADMIN_MAX_OUTBOUND_HOURLY_LIMIT) {
+            throw ValidationException::withMessages([
+                'outbound_hourly_limit' => 'Outbound hourly limit must be between 1 and '.MailDomain::ADMIN_MAX_OUTBOUND_HOURLY_LIMIT.'.',
+            ]);
+        }
+
+        if (! $actor->isAdmin() && $outboundHourlyLimit > MailDomain::TENANT_MAX_OUTBOUND_HOURLY_LIMIT) {
+            throw ValidationException::withMessages([
+                'outbound_hourly_limit' => 'Outbound hourly limit cannot exceed '.MailDomain::TENANT_MAX_OUTBOUND_HOURLY_LIMIT.' messages per hour for non-administrator accounts.',
+            ]);
+        }
+
         if (MailPendingPurge::where('domain', $domain->value)->exists()) {
             throw ValidationException::withMessages([
                 'domain' => "Domain '{$domain->value}' has a pending purge tombstone and cannot be re-enabled until cleanup completes.",
             ]);
         }
 
-        if (MailDomain::where('domain', $domain->value)->exists()) {
-            throw ValidationException::withMessages([
-                'domain' => "Mail is already enabled for domain '{$domain->value}'.",
-            ]);
-        }
-
         $mailDomain = DB::transaction(function () use ($actor, $owner, $domain, $resolvedMailHost, $resolvedUsesSharedHost, $ownershipSource, $defaultQuotaMb, $maxAccounts, $outboundHourlyLimit): MailDomain {
+            if (MailDomain::where('domain', $domain->value)->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages([
+                    'domain' => "Mail is already enabled for domain '{$domain->value}'.",
+                ]);
+            }
+
+            if (! $resolvedUsesSharedHost) {
+                $this->assertStandaloneMailHostAvailable($owner, $domain->value, $resolvedMailHost);
+            }
+
             $record = new MailDomain([
                 'domain' => $domain->value,
                 'mail_hostname' => $resolvedMailHost,
@@ -241,6 +258,74 @@ final class EnableMailDomainAction
         }
 
         return [$validated->value, false];
+    }
+
+    /**
+     * Ensure a standalone mail_hostname is globally unique across MailDomains and does not
+     * collide with a subdomain or domain namespace owned by another tenant.
+     */
+    private function assertStandaloneMailHostAvailable(User $owner, string $domainValue, string $resolvedMailHost): void
+    {
+        if (MailDomain::query()->referencingMailHost($resolvedMailHost)->lockForUpdate()->exists()) {
+            throw ValidationException::withMessages([
+                'mail_subdomain' => "Mail hostname '{$resolvedMailHost}' is already in use by another mail domain.",
+            ]);
+        }
+
+        $namespaceCandidates = $this->moreSpecificSuffixes($resolvedMailHost, $domainValue);
+        if ($namespaceCandidates === []) {
+            return;
+        }
+
+        $webCollision = WebDomain::query()
+            ->whereIn('domain', $namespaceCandidates)
+            ->where('user_id', '!=', $owner->id)
+            ->exists();
+
+        if ($webCollision) {
+            throw ValidationException::withMessages([
+                'mail_subdomain' => "Mail hostname '{$resolvedMailHost}' collides with a domain owned by another account.",
+            ]);
+        }
+
+        $mailCollision = MailDomain::query()
+            ->whereIn('domain', $namespaceCandidates)
+            ->where('user_id', '!=', $owner->id)
+            ->exists();
+
+        if ($mailCollision) {
+            throw ValidationException::withMessages([
+                'mail_subdomain' => "Mail hostname '{$resolvedMailHost}' collides with a mail domain owned by another account.",
+            ]);
+        }
+    }
+
+    /**
+     * Return all hostnames from $mailHost up to (but excluding) $baseDomain, or [$mailHost] if equal.
+     * Example: ('mail.sub.example.com', 'example.com') => ['mail.sub.example.com', 'sub.example.com'].
+     *
+     * @return list<string>
+     */
+    private function moreSpecificSuffixes(string $mailHost, string $baseDomain): array
+    {
+        $candidates = [];
+        $current = strtolower($mailHost);
+        $base = strtolower($baseDomain);
+
+        if ($current === $base) {
+            return [$current];
+        }
+
+        while ($current !== '' && $current !== $base && str_contains($current, '.')) {
+            $candidates[] = $current;
+            $dotPos = strpos($current, '.');
+            if ($dotPos === false) {
+                break;
+            }
+            $current = substr($current, $dotPos + 1);
+        }
+
+        return $candidates;
     }
 
     private function isDeniedDomain(string $domain): bool

@@ -33,7 +33,17 @@ final class DeleteMailDomainAction
         $domainId = $mailDomain->id;
         $emailsToEvict = [];
 
-        $tombstone = DB::transaction(function () use ($actor, $mailDomain, $domainName, $mailHost, $domainId, $effectiveDeleteSsl, &$emailsToEvict): MailPendingPurge {
+        $tombstone = DB::transaction(function () use ($actor, $mailDomain, $domainName, $mailHost, $domainId, &$effectiveDeleteSsl, &$emailsToEvict): MailPendingPurge {
+            if ($effectiveDeleteSsl) {
+                $stillReferenced = MailDomain::query()
+                    ->where('id', '!=', $domainId)
+                    ->referencingMailHost($mailHost)
+                    ->exists();
+                if ($stillReferenced) {
+                    $effectiveDeleteSsl = false;
+                }
+            }
+
             $emailsToEvict = MailAccount::query()
                 ->where('mail_domain_id', $domainId)
                 ->pluck('email')

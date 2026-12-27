@@ -45,6 +45,7 @@ func redactArgs(args []string) []string {
 // CommandRunner executes OS commands. Abstracted for deterministic testing.
 type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) (string, error)
+	RunWithStdin(ctx context.Context, stdin string, name string, args ...string) (string, error)
 	LookPath(file string) (string, error)
 }
 
@@ -57,6 +58,23 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 	if os.Getenv("DEBIAN_FRONTEND") == "" {
 		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 	}
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	if err != nil {
+		return buf.String(), fmt.Errorf("%s %s: %w (%s)", name, strings.Join(redactArgs(args), " "), err, strings.TrimSpace(buf.String()))
+	}
+	return buf.String(), nil
+}
+
+// RunWithStdin executes a command with the given stdin payload so secrets never appear in argv.
+func (ExecRunner) RunWithStdin(ctx context.Context, stdin string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if os.Getenv("DEBIAN_FRONTEND") == "" {
+		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	}
+	cmd.Stdin = strings.NewReader(stdin)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

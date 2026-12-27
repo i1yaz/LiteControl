@@ -41,6 +41,10 @@ func (m *mockReconcileRunner) Run(_ context.Context, name string, args ...string
 	return "", nil
 }
 
+func (m *mockReconcileRunner) RunWithStdin(ctx context.Context, _ string, name string, args ...string) (string, error) {
+	return m.Run(ctx, name, args...)
+}
+
 func (m *mockReconcileRunner) LookPath(file string) (string, error) {
 	return "/usr/bin/" + file, nil
 }
@@ -282,5 +286,149 @@ func TestMariaDBStateReaderFilterMode(t *testing.T) {
 				t.Fatalf("expected FilterMode=%q, got %q", tc.expected, state.FilterMode)
 			}
 		})
+	}
+}
+
+func TestReconcileRejectsCraftedDBRows(t *testing.T) {
+	root := t.TempDir()
+
+	// Seed a legitimate DKIM key and an outside file that must never be read/referenced.
+	validKeyPath := filepath.Join(root, "var", "lib", "rspamd", "dkim", "good.example.com.lc2026.key")
+	if err := WriteFileAtomic(validKeyPath, []byte("VALID-DKIM-KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validHash, err := FileSHA256(validKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsideSecret := filepath.Join(root, "etc", "shadow")
+	if err := WriteFileAtomic(outsideSecret, []byte("root:secret:0:0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state := ReconcileState{
+		Domains: []MailDomainState{
+			{
+				Domain:              "good.example.com",
+				MailHostname:        "mail.good.example.com",
+				Active:              true,
+				SpamFilterEnabled:   true,
+				OutboundHourlyLimit: 120,
+			},
+			{
+				// Newline + UCL/Dovecot injection
+				Domain:              "evil.com\n}\nssl_key = </etc/shadow",
+				MailHostname:        "mail.evil.com",
+				Active:              true,
+				SpamFilterEnabled:   true,
+				OutboundHourlyLimit: 500,
+			},
+			{
+				// Path traversal in Domain
+				Domain:              "../../../tmp/pwned",
+				MailHostname:        "mail.pwned.com",
+				Active:              true,
+				SpamFilterEnabled:   true,
+				OutboundHourlyLimit: 500,
+			},
+			{
+				// Malicious MailHostname
+				Domain:              "badhost.example.com",
+				MailHostname:        "mail.badhost.example.com\n#injected",
+				Active:              true,
+				SpamFilterEnabled:   true,
+				OutboundHourlyLimit: 500,
+			},
+		},
+		DkimKeys: []DkimKeyState{
+			{
+				Domain:         "good.example.com",
+				Selector:       "lc2026",
+				PrivateKeyPath: "/var/lib/rspamd/dkim/good.example.com.lc2026.key",
+				KeySHA256:      validHash,
+				Status:         "active",
+			},
+			{
+				// Invalid selector
+				Domain:         "good.example.com",
+				Selector:       "bad;selector",
+				PrivateKeyPath: "/var/lib/rspamd/dkim/good.example.com.lc2026.key",
+				KeySHA256:      validHash,
+				Status:         "active",
+			},
+			{
+				// PrivateKeyPath escaping dkimDir
+				Domain:         "good.example.com",
+				Selector:       "escape1",
+				PrivateKeyPath: "/etc/shadow",
+				Status:         "active",
+			},
+			{
+				// Traversal PrivateKeyPath
+				Domain:         "good.example.com",
+				Selector:       "escape2",
+				PrivateKeyPath: "/var/lib/rspamd/dkim/../../../../etc/shadow",
+				Status:         "active",
+			},
+		},
+		Certs: map[string]CertPair{
+			"good.example.com": {
+				CertPath: "/etc/letsencrypt/live/mail.good.example.com/fullchain.pem",
+				KeyPath:  "/etc/letsencrypt/live/mail.good.example.com/privkey.pem",
+			},
+			"evil.com\n}\nssl_key = </etc/shadow": {
+				CertPath: "/etc/letsencrypt/live/evil/fullchain.pem",
+				KeyPath:  "/etc/letsencrypt/live/evil/privkey.pem",
+			},
+			"../../../tmp/pwned": {
+				CertPath: "/etc/letsencrypt/live/pwned/fullchain.pem",
+				KeyPath:  "/etc/letsencrypt/live/pwned/privkey.pem",
+			},
+		},
+	}
+
+	runner := &mockReconcileRunner{}
+	res, err := Reconcile(context.Background(), ReconcileOptions{
+		Scope:         "all",
+		RootDir:       root,
+		DovecotSeries: Dovecot24,
+		Runner:        runner,
+		StateReader:   staticStateReader{state: state},
+	})
+	if err != nil {
+		t.Fatalf("Reconcile failed: %v", err)
+	}
+
+	// Structured warnings must be emitted for the rejected DB rows.
+	if len(res.Warnings) < 6 {
+		t.Fatalf("expected at least 6 warnings for crafted DB rows, got %d: %+v", len(res.Warnings), res.Warnings)
+	}
+
+	// Verify no traversal file was written outside etc/dovecot/conf.d/sni/.
+	if _, err := os.Stat(filepath.Join(root, "tmp", "pwned.conf")); !os.IsNotExist(err) {
+		t.Fatalf("path traversal file /tmp/pwned.conf must not be created")
+	}
+
+	// Verify rendered configs contain only good.example.com and zero injected strings.
+	for _, rel := range []string{
+		"etc/postfix/vmail_ssl.map",
+		"etc/rspamd/local.d/settings.conf",
+		"etc/rspamd/local.d/lc_ratelimits.map",
+		"etc/rspamd/local.d/lc_dkim_selectors.map",
+		"etc/default/postsrsd",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		text := string(data)
+		for _, forbidden := range []string{"evil.com", "pwned", "badhost.example.com", "bad;selector", "escape1", "escape2", "/etc/shadow", "#injected"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("%s contains forbidden injected string %q:\n%s", rel, forbidden, text)
+			}
+		}
+		if !strings.Contains(text, "good.example.com") {
+			t.Errorf("%s missing legitimate good.example.com:\n%s", rel, text)
+		}
 	}
 }

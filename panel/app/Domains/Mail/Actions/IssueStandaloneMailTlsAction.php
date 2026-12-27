@@ -43,6 +43,20 @@ final class IssueStandaloneMailTlsAction
         }
 
         $targetHost = $mailDomain->mailHost();
+
+        $otherTenantConflict = MailDomain::query()
+            ->where('id', '!=', $mailDomain->id)
+            ->where('user_id', '!=', $mailDomain->user_id)
+            ->where('uses_shared_mail_host', false)
+            ->referencingMailHost($targetHost)
+            ->exists();
+
+        if ($otherTenantConflict) {
+            throw ValidationException::withMessages([
+                'domain' => "Mail hostname '{$targetHost}' is referenced by another account's mail domain and cannot be issued standalone TLS.",
+            ]);
+        }
+
         $contactEmail = (string) ($actor->email ?: "postmaster@{$mailDomain->domain}");
 
         // OS-first mutation: fail fast via LcCliException before emitting events or audit logs.

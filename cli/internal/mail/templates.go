@@ -50,10 +50,10 @@ virtual_alias_maps = proxy:mysql:/etc/postfix/sql/mailbox-self.cf, proxy:mysql:/
 smtpd_sender_login_maps = proxy:mysql:/etc/postfix/sql/sender-mailboxes.cf, proxy:mysql:/etc/postfix/sql/sender-aliases.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 
-# SASL Auth via Dovecot
+# SASL Auth via Dovecot (disabled on port 25; enabled exclusively on submission 587 & smtps 465 in master.cf)
 smtpd_sasl_type = dovecot
 smtpd_sasl_path = private/auth
-smtpd_sasl_auth_enable = yes
+smtpd_sasl_auth_enable = no
 smtpd_sasl_security_options = noanonymous
 smtpd_sasl_local_domain = $myhostname
 
@@ -66,10 +66,9 @@ smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
 smtpd_tls_chain_files = {{.FallbackKey}}, {{.FallbackCert}}
 tls_server_sni_maps = hash:/etc/postfix/vmail_ssl.map
 
-# Recipient & Quota-Status Restrictions
+# Sender, Recipient & Quota-Status Restrictions (port 25 inbound only; local apps use sendmail or 587/465)
+smtpd_sender_restrictions = reject_sender_login_mismatch
 smtpd_recipient_restrictions =
-    permit_mynetworks,
-    permit_sasl_authenticated,
     reject_unauth_destination,
     check_policy_service unix:private/quota-status
 
@@ -411,7 +410,10 @@ const rspamdRedisTpl = `# Managed by LiteControl lc-mail (Dedicated lc-rspamd-re
 servers = "/run/lc-rspamd-redis/redis.sock";
 `
 
-const rspamdRatelimitTpl = `# Managed by LiteControl lc-mail (Outbound ratelimit per authenticated user & local UID)
+const rspamdRatelimitTpl = `# Managed by LiteControl lc-mail (Outbound ratelimit per authenticated user, per-domain map, & local UID)
+# Per-domain limits from /etc/rspamd/local.d/lc_ratelimits.map are enforced via custom_keywords.
+custom_keywords = "/etc/rspamd/local.d/lc_ratelimits.lua";
+
 rates {
   user = {
     bucket = {
@@ -427,6 +429,41 @@ rates {
     }
   }
 }
+`
+
+const rspamdRatelimitLuaTpl = `-- Managed by LiteControl lc-mail (Per-domain outbound ratelimit loader)
+local custom_keywords = {}
+
+local domain_ratelimits = rspamd_config:add_map({
+  url = "/etc/rspamd/local.d/lc_ratelimits.map",
+  type = "hash",
+  description = "LiteControl per-domain outbound hourly rate limits",
+})
+
+custom_keywords.lc_domain_outbound = function(task)
+  local user = task:get_user()
+  if not user then
+    return nil
+  end
+  local domain = user:lower():match("@([^@]+)$")
+  if not domain then
+    return nil
+  end
+  local rate_spec = domain_ratelimits:get_key(domain)
+  if not rate_spec then
+    return nil
+  end
+  local burst = tonumber(rate_spec:match("^%s*(%d+)"))
+  if not burst or burst <= 0 then
+    return nil
+  end
+  return "lc_domain_" .. domain, {
+    burst = burst,
+    rate = rate_spec,
+  }
+end
+
+return custom_keywords
 `
 
 const rspamdWorkerProxyTpl = `# Managed by LiteControl lc-mail
@@ -459,6 +496,13 @@ save ""
 appendonly no
 daemonize no
 supervised systemd
+rename-command CONFIG ""
+rename-command SAVE ""
+rename-command BGSAVE ""
+rename-command MODULE ""
+rename-command SLAVEOF ""
+rename-command REPLICAOF ""
+rename-command DEBUG ""
 `
 
 const lcRspamdRedisServiceTpl = `# Managed by LiteControl lc-mail
@@ -468,10 +512,15 @@ After=network.target
 
 [Service]
 Type=notify
-User=root
+User={{.RspamdUser}}
 Group={{.RspamdUser}}
 RuntimeDirectory=lc-rspamd-redis
 RuntimeDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/run/lc-rspamd-redis
 ExecStart={{.RedisBinary}} /etc/lc-rspamd-redis/redis.conf
 Restart=on-failure
 RestartSec=3

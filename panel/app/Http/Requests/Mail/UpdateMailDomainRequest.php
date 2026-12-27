@@ -28,7 +28,7 @@ class UpdateMailDomainRequest extends FormRequest
         return [
             'default_quota_mb' => ['required', 'integer', 'min:0'],
             'max_accounts' => ['required', 'integer', 'min:0'],
-            'outbound_hourly_limit' => ['required', 'integer', 'min:1'],
+            'outbound_hourly_limit' => ['required', 'integer', 'min:1', 'max:'.MailDomain::ADMIN_MAX_OUTBOUND_HOURLY_LIMIT],
             'active' => ['required', 'boolean'],
         ];
     }
