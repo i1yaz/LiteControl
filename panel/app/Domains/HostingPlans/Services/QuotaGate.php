@@ -12,6 +12,7 @@ use App\Domains\Mail\Models\MailDomain;
 use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\WebServer\Models\Domain;
 use App\Domains\WebServer\Models\FtpAccount;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -71,6 +72,10 @@ class QuotaGate
     /**
      * Enforce numeric creation quota against $context->owner.
      *
+     * Unlimited sentinel invariant: `null` or `<= 0` (canonical `0`, matching unsigned package
+     * columns, `ResourceQuotas::UNLIMITED`, `ResellerPoolGate`, and `DatabaseSeeder`) denotes
+     * unlimited. Feature-level disabling (zero allowed) is enforced via `FeatureGate` / `PanelFeature`.
+     *
      * Downgrade-safe: invoke ONLY on creation/provisioning paths so over-quota accounts
      * can still view, edit, and delete existing resources.
      *
@@ -115,8 +120,8 @@ class QuotaGate
 
         $rawLimit = $package->{$meta['column']};
 
-        // null or negative (-1) denotes unlimited.
-        if ($rawLimit === null || (int) $rawLimit < 0) {
+        // null or <= 0 (canonical 0) denotes unlimited.
+        if ($rawLimit === null || (int) $rawLimit <= 0) {
             return;
         }
 
@@ -140,6 +145,59 @@ class QuotaGate
                 $field => "Package limit reached: your package allows up to {$limit} {$meta['label']}.",
             ]);
         }
+    }
+
+    /**
+     * Atomically serialize resource creation per tenant owner:
+     * opens a DB transaction, acquires a row-level lock on the owner's User row,
+     * re-counts active resources inside the lock, enforces `assertCanCreate()`,
+     * and invokes `$callback` so the DB row is inserted before releasing the lock.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     *
+     * @throws ValidationException
+     */
+    public function withOwnerQuotaLock(
+        TenantContext $context,
+        string $resourceType,
+        callable $callback,
+        ?string $errorField = null,
+        bool $allowAdminOverride = true,
+    ): mixed {
+        if (! isset(self::RESOURCE_MAP[$resourceType])) {
+            throw new InvalidArgumentException("Unknown quota resource type: {$resourceType}");
+        }
+
+        return DB::transaction(function () use ($context, $resourceType, $callback, $errorField, $allowAdminOverride) {
+            User::query()->whereKey($context->owner->getKey())->lockForUpdate()->first();
+
+            $currentActiveCount = $this->activeCount($context->owner, $resourceType);
+
+            $this->assertCanCreate(
+                context: $context,
+                resourceType: $resourceType,
+                currentActiveCount: $currentActiveCount,
+                errorField: $errorField,
+                allowAdminOverride: $allowAdminOverride,
+            );
+
+            return $callback();
+        });
+    }
+
+    public function activeCount(User $owner, string $resourceType): int
+    {
+        return match ($resourceType) {
+            self::RESOURCE_DOMAINS => $this->activeDomainCount($owner),
+            self::RESOURCE_SUBDOMAINS => $this->activeSubdomainCount($owner),
+            self::RESOURCE_DATABASES => $this->activeDatabaseCount($owner),
+            self::RESOURCE_FTP_ACCOUNTS => $this->activeFtpAccountCount($owner),
+            self::RESOURCE_EMAIL_ACCOUNTS => $this->activeMailAccountCount($owner),
+            default => throw new InvalidArgumentException("Unknown quota resource type: {$resourceType}"),
+        };
     }
 
     public function activeDomainCount(User $owner): int

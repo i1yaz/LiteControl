@@ -23,18 +23,30 @@ use App\Domains\Identity\Actions\UpdateUserAction;
 use App\Domains\Identity\Contracts\UserDriverInterface;
 use App\Domains\Identity\Models\User;
 use App\Domains\Identity\ValueObjects\LinuxUsername;
+use App\Domains\Mail\Actions\CreateMailAccountAction;
+use App\Domains\Mail\Contracts\MailServerDriverInterface;
+use App\Domains\Mail\Models\MailAccount;
+use App\Domains\Mail\Models\MailDomain;
+use App\Domains\Mail\ValueObjects\EmailAddress;
+use App\Domains\Mail\ValueObjects\MailQuotaMb;
 use App\Domains\PanelConfig\Models\AuditLog;
 use App\Domains\PhpRuntime\Contracts\PhpRuntimeDriverInterface;
+use App\Domains\Shared\Contracts\AuditLoggerInterface;
+use App\Domains\Shared\Contracts\ModuleRegistryQueryInterface;
 use App\Domains\Shared\ValueObjects\TenantContext;
 use App\Domains\SourceControl\Enums\GitProviderStatus;
 use App\Domains\SourceControl\Models\GitProvider;
 use App\Domains\WebServer\Actions\CreateDomainAction;
+use App\Domains\WebServer\Actions\CreateFtpAccountAction;
+use App\Domains\WebServer\Actions\CreateSubdomainAction;
+use App\Domains\WebServer\Contracts\FtpDriverInterface;
 use App\Domains\WebServer\Contracts\SslDriverInterface;
 use App\Domains\WebServer\Contracts\VhostDriverInterface;
 use App\Domains\WebServer\Models\Domain;
 use App\Domains\WebServer\Models\FtpAccount;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -528,4 +540,136 @@ it('enforces CreateDatabaseAction through FeatureGate and QuotaGate', function (
     // Second creation hits QuotaGate
     expect(fn () => $action->handle(new DatabaseName('app_two'), $user, $user))
         ->toThrow(ValidationException::class);
+});
+
+it('executes QuotaGate::withOwnerQuotaLock inside a transaction and enforces limits across domain, subdomain, ftp, and mail actions', function (): void {
+    $pkg = p2Package('AtomicQuotaPlan', [
+        'disk_quota_mb' => 500,
+        'max_domains' => 1,
+        'max_subdomains' => 1,
+        'max_ftp_accounts' => 1,
+        'max_email_accounts' => 2,
+    ]);
+    $user = p2User('user', package: $pkg);
+
+    // 1. Direct withOwnerQuotaLock runs callback inside a DB transaction and enforces limit
+    $quotaGate = app(QuotaGate::class);
+    $txLevelInside = 0;
+    $result = $quotaGate->withOwnerQuotaLock(
+        TenantContext::forSelf($user),
+        QuotaGate::RESOURCE_DOMAINS,
+        function () use (&$txLevelInside): string {
+            $txLevelInside = DB::transactionLevel();
+
+            return 'ok';
+        },
+        errorField: 'domain',
+    );
+    expect($result)->toBe('ok')->and($txLevelInside)->toBeGreaterThan(0);
+
+    // 2. CreateDomainAction enforces max_domains = 1 atomically
+    $vhostDriver = Mockery::mock(VhostDriverInterface::class);
+    $vhostDriver->shouldReceive('create')->twice()->andReturn(['status' => 'success']);
+    $sslDriver = Mockery::mock(SslDriverInterface::class);
+
+    $createDomain = new CreateDomainAction($vhostDriver, $sslDriver);
+    $createdDomain = $createDomain->handle($user, ['domain' => 'atomic1.example.test', 'ssl_enabled' => false], $user)['domain'];
+    expect(fn () => $createDomain->handle($user, ['domain' => 'atomic2.example.test', 'ssl_enabled' => false], $user))
+        ->toThrow(ValidationException::class);
+
+    // 3. CreateSubdomainAction enforces max_subdomains = 1 atomically
+    $createSubdomain = new CreateSubdomainAction($vhostDriver, $sslDriver);
+    $createSubdomain->handle($createdDomain, 'sub1', $user, ['ssl_enabled' => false]);
+    expect(fn () => $createSubdomain->handle($createdDomain, 'sub2', $user, ['ssl_enabled' => false]))
+        ->toThrow(ValidationException::class);
+
+    // 4. CreateFtpAccountAction enforces max_ftp_accounts = 1 atomically
+    $ftpDriver = Mockery::mock(FtpDriverInterface::class);
+    $ftpDriver->shouldReceive('ensureDirectory')->once();
+    $ftpDriver->shouldReceive('resolveUidGid')->andReturn(['uid' => 5001, 'gid' => 5001]);
+
+    $createFtp = new CreateFtpAccountAction($ftpDriver);
+    $createFtp->handle($createdDomain, ['username' => 'ftp1', 'password' => 'StrongPass123!', 'dir' => ''], $user);
+    expect(fn () => $createFtp->handle($createdDomain, ['username' => 'ftp2', 'password' => 'StrongPass123!', 'dir' => ''], $user))
+        ->toThrow(ValidationException::class);
+
+    // 5. CreateMailAccountAction enforces both max_email_accounts and aggregate disk_quota_mb atomically
+    $mailDomain = MailDomain::forceCreate([
+        'user_id' => $user->id,
+        'domain' => 'atomic1.example.test',
+        'ownership_source' => 'webserver',
+    ]);
+    $createMail = new CreateMailAccountAction(app(AuditLoggerInterface::class));
+    $createMail->execute($user, $mailDomain, new EmailAddress('a@atomic1.example.test'), 'StrongPass123!', new MailQuotaMb(300));
+
+    // Aggregate quota (300 + 250 = 550 > 500 MB) rejected inside lock
+    expect(fn () => $createMail->execute($user, $mailDomain, new EmailAddress('b@atomic1.example.test'), 'StrongPass123!', new MailQuotaMb(250)))
+        ->toThrow(ValidationException::class);
+
+    // Fits within aggregate quota (300 + 200 = 500 MB)
+    $createMail->execute($user, $mailDomain, new EmailAddress('b@atomic1.example.test'), 'StrongPass123!', new MailQuotaMb(200));
+
+    // 3rd account exceeds max_email_accounts = 2
+    expect(fn () => $createMail->execute($user, $mailDomain, new EmailAddress('c@atomic1.example.test'), 'StrongPass123!', new MailQuotaMb(10)))
+        ->toThrow(ValidationException::class);
+});
+
+it('revokes FTP sessions via disconnectUser and suspends Mail accounts with session eviction in SyncUserPackageCapabilitiesJob', function (): void {
+    // PanelFeature::osBacked() includes Ftp and Mail, and intentionally excludes Databases
+    expect(PanelFeature::osBacked())->toContain(PanelFeature::Ftp, PanelFeature::Mail)
+        ->not->toContain(PanelFeature::Databases);
+
+    $pkg = p2Package('OsRevokePlan', features: PanelFeature::allEnabled());
+    $user = p2User('user', package: $pkg);
+    $domain = p2Domain($user, 'revoke.example.test');
+
+    $ftp = FtpAccount::forceCreate([
+        'user_id' => $user->id,
+        'domain_id' => $domain->id,
+        'username' => $user->username.'_deploy',
+        'password_hash' => 'hash',
+        'uid' => 5001,
+        'gid' => 5001,
+        'dir' => "/home/{$user->username}/revoke.example.test/public_html",
+        'quota_mb' => 0,
+        'status' => 'active',
+    ]);
+
+    $mailDomain = MailDomain::forceCreate([
+        'user_id' => $user->id,
+        'domain' => 'revoke.example.test',
+        'ownership_source' => 'webserver',
+    ]);
+    $mailAccount = MailAccount::create([
+        'mail_domain_id' => $mailDomain->id,
+        'local_part' => 'info',
+        'email' => 'info@revoke.example.test',
+        'password_hash' => '{ARGON2ID}dummy',
+        'quota_mb' => 256,
+        'used_bytes' => 0,
+        'active' => true,
+        'allow_imap' => true,
+        'allow_pop3' => true,
+        'allow_smtp' => true,
+    ]);
+
+    $ftpDriver = Mockery::mock(FtpDriverInterface::class);
+    $ftpDriver->shouldReceive('disconnectUser')->once()->with($ftp->username)->andReturn(['disconnected' => 1]);
+    app()->instance(FtpDriverInterface::class, $ftpDriver);
+
+    $mailDriver = Mockery::mock(MailServerDriverInterface::class);
+    $mailDriver->shouldReceive('evictSession')->once()->with('info@revoke.example.test')->andReturn([]);
+    app()->instance(MailServerDriverInterface::class, $mailDriver);
+
+    $moduleRegistry = Mockery::mock(ModuleRegistryQueryInterface::class);
+    $moduleRegistry->shouldReceive('isActive')->with('mail_core')->andReturn(true);
+    app()->instance(ModuleRegistryQueryInterface::class, $moduleRegistry);
+
+    (new SyncUserPackageCapabilitiesJob($user->id, [
+        PanelFeature::Ftp->value,
+        PanelFeature::Mail->value,
+    ]))->handle();
+
+    expect($ftp->fresh()->status)->toBe('suspended')
+        ->and((bool) $mailAccount->fresh()->active)->toBeFalse();
 });

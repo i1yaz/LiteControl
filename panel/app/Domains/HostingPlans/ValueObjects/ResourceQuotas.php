@@ -4,8 +4,28 @@ namespace App\Domains\HostingPlans\ValueObjects;
 
 use InvalidArgumentException;
 
+/**
+ * Immutable numeric quota specification for a hosting package.
+ *
+ * Unlimited sentinel invariant: `0` (`self::UNLIMITED`) denotes unlimited across all quota
+ * columns (`disk_quota_mb`, `bandwidth_mb`, and `max_*`), matching unsigned DB columns,
+ * `DatabaseSeeder`, `QuotaGate`, and `ResellerPoolGate`. Feature-level disabling is enforced
+ * via `PanelFeature` flags in `packages.features` rather than numeric zero limits.
+ */
 final readonly class ResourceQuotas
 {
+    public const UNLIMITED = 0;
+
+    public const MIN_DISK_QUOTA_MB = 100;
+
+    public const MAX_DISK_QUOTA_MB = 1048576;
+
+    public const MIN_BANDWIDTH_MB = 100;
+
+    public const MAX_BANDWIDTH_MB = 10485760;
+
+    public const MAX_RESOURCE_COUNT = 1000;
+
     public function __construct(
         public int $diskQuotaMb,
         public int $bandwidthMb,
@@ -15,13 +35,13 @@ final readonly class ResourceQuotas
         public int $maxFtpAccounts,
         public int $maxEmailAccounts,
     ) {
-        $this->assertRange($diskQuotaMb, 100, 1048576, 'disk_quota_mb');
-        $this->assertRange($bandwidthMb, 100, 10485760, 'bandwidth_mb');
-        $this->assertRange($maxDomains, 1, 1000, 'max_domains');
-        $this->assertRange($maxSubdomains, 0, 1000, 'max_subdomains');
-        $this->assertRange($maxDatabases, 0, 1000, 'max_databases');
-        $this->assertRange($maxFtpAccounts, 0, 1000, 'max_ftp_accounts');
-        $this->assertRange($maxEmailAccounts, 0, 1000, 'max_email_accounts');
+        $this->assertUnlimitedOrRange($diskQuotaMb, self::MIN_DISK_QUOTA_MB, self::MAX_DISK_QUOTA_MB, 'disk_quota_mb');
+        $this->assertUnlimitedOrRange($bandwidthMb, self::MIN_BANDWIDTH_MB, self::MAX_BANDWIDTH_MB, 'bandwidth_mb');
+        $this->assertRange($maxDomains, self::UNLIMITED, self::MAX_RESOURCE_COUNT, 'max_domains');
+        $this->assertRange($maxSubdomains, self::UNLIMITED, self::MAX_RESOURCE_COUNT, 'max_subdomains');
+        $this->assertRange($maxDatabases, self::UNLIMITED, self::MAX_RESOURCE_COUNT, 'max_databases');
+        $this->assertRange($maxFtpAccounts, self::UNLIMITED, self::MAX_RESOURCE_COUNT, 'max_ftp_accounts');
+        $this->assertRange($maxEmailAccounts, self::UNLIMITED, self::MAX_RESOURCE_COUNT, 'max_email_accounts');
     }
 
     /**
@@ -54,6 +74,17 @@ final readonly class ResourceQuotas
             'max_ftp_accounts' => $this->maxFtpAccounts,
             'max_email_accounts' => $this->maxEmailAccounts,
         ];
+    }
+
+    private function assertUnlimitedOrRange(int $value, int $min, int $max, string $field): void
+    {
+        if ($value === self::UNLIMITED) {
+            return;
+        }
+
+        if ($value < $min || $value > $max) {
+            throw new InvalidArgumentException("{$field} must be 0 (unlimited) or between {$min} and {$max}.");
+        }
     }
 
     private function assertRange(int $value, int $min, int $max, string $field): void

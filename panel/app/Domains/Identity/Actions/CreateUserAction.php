@@ -91,13 +91,16 @@ class CreateUserAction
 
             // 3. Create database user record (reseller_id assigned explicitly, never mass-assigned)
             return DB::transaction(function () use ($data, $username, $package, $targetRole, $resellerId): User {
+                // Lock the target Package row to prevent a delete-vs-assign race with DeletePackageAction.
+                $lockedPackage = Package::query()->whereKey($package->id)->lockForUpdate()->firstOrFail();
+
                 $user = new User([
                     'username' => $username->value,
                     'name' => $data['name'],
                     'email' => $data['email'],
                     'password' => $data['password'],
                     'role' => $targetRole->value,
-                    'package_id' => $package->id,
+                    'package_id' => $lockedPackage->id,
                     'home_directory' => "/home/{$username->value}",
                     'status' => 'active',
                     'ssh_public_key' => $data['ssh_public_key'] ?? null,

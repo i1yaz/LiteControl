@@ -48,12 +48,6 @@ class CreateSubdomainAction
         $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
 
         $featureGate->authorize($context, PanelFeature::Domains);
-        $quotaGate->assertCanCreate(
-            context: $context,
-            resourceType: QuotaGate::RESOURCE_SUBDOMAINS,
-            currentActiveCount: $quotaGate->activeSubdomainCount($owner),
-            errorField: 'subdomain_prefix',
-        );
 
         $phpVersion = $options['php_version'] ?? $parentDomain->php_version ?? '83';
 
@@ -69,45 +63,52 @@ class CreateSubdomainAction
             ]);
         }
 
-        try {
-            $this->vhostDriver->create(
-                domain: $subdomainFqdn,
-                username: $owner->username,
-                phpVersion: $phpVersion,
-                docRoot: $docRoot
-            );
-        } catch (\Throwable $e) {
-            throw new RuntimeException("VirtualHost creation failed: {$e->getMessage()}", previous: $e);
-        }
-
-        $domain = DB::transaction(function () use ($parentDomain, $owner, $subdomainFqdn, $phpVersion, $docRoot, $publicSubpath, $actor) {
-            $domain = new Domain([
-                'parent_domain_id' => $parentDomain->id,
-                'domain' => $subdomainFqdn,
-                'type' => 'subdomain',
-                'php_version' => $phpVersion,
-                'document_root' => $docRoot,
-                'public_path' => $publicSubpath ?: null,
-                'ssl_enabled' => false,
-                'status' => 'active',
-            ]);
-            $domain->user_id = $parentDomain->user_id;
-            $domain->save();
-
-            ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
-                'user_id' => $actor->id,
-                'action' => 'subdomain.create',
-                'command' => "lc-cli vhost add {$subdomainFqdn} {$owner->username} {$phpVersion} {$docRoot}",
-                'status' => 'success',
-                'details' => [
-                    'domain' => $subdomainFqdn,
+        // Atomically lock owner quota, persist subdomain record, and provision vhost so
+        // OS failure rolls back the DB row and DB failure avoids orphaned OS artifacts.
+        $domain = $quotaGate->withOwnerQuotaLock(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_SUBDOMAINS,
+            callback: function () use ($parentDomain, $owner, $subdomainFqdn, $phpVersion, $docRoot, $publicSubpath, $actor): Domain {
+                $domain = new Domain([
                     'parent_domain_id' => $parentDomain->id,
-                    'user_id' => $owner->id,
-                ],
-            ]);
+                    'domain' => $subdomainFqdn,
+                    'type' => 'subdomain',
+                    'php_version' => $phpVersion,
+                    'document_root' => $docRoot,
+                    'public_path' => $publicSubpath ?: null,
+                    'ssl_enabled' => false,
+                    'status' => 'active',
+                ]);
+                $domain->user_id = $parentDomain->user_id;
+                $domain->save();
 
-            return $domain;
-        });
+                try {
+                    $this->vhostDriver->create(
+                        domain: $subdomainFqdn,
+                        username: $owner->username,
+                        phpVersion: $phpVersion,
+                        docRoot: $docRoot
+                    );
+                } catch (\Throwable $e) {
+                    throw new RuntimeException("VirtualHost creation failed: {$e->getMessage()}", previous: $e);
+                }
+
+                ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
+                    'user_id' => $actor->id,
+                    'action' => 'subdomain.create',
+                    'command' => "lc-cli vhost add {$subdomainFqdn} {$owner->username} {$phpVersion} {$docRoot}",
+                    'status' => 'success',
+                    'details' => [
+                        'domain' => $subdomainFqdn,
+                        'parent_domain_id' => $parentDomain->id,
+                        'user_id' => $owner->id,
+                    ],
+                ]);
+
+                return $domain;
+            },
+            errorField: 'subdomain_prefix',
+        );
 
         $requestSsl = filter_var($options['ssl_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
         if ($requestSsl) {

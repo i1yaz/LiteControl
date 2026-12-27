@@ -33,7 +33,16 @@ class PackageController extends Controller
     public function index(Request $request): Response
     {
         $actor = $request->user();
-        $packages = Package::visibleTo($actor)->withCount('users')->latest()->get();
+        $packages = Package::visibleTo($actor)
+            ->withCount([
+                'users' => static function ($query) use ($actor): void {
+                    if ($actor->isReseller()) {
+                        $query->where('reseller_id', $actor->id);
+                    }
+                },
+            ])
+            ->latest()
+            ->get();
 
         $activeModules = [];
         foreach (PanelFeature::cases() as $feature) {
@@ -56,18 +65,7 @@ class PackageController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:50'],
-            'disk_quota_mb' => ['required', 'integer', 'min:0', 'max:1048576'],
-            'bandwidth_mb' => ['required', 'integer', 'min:0', 'max:10485760'],
-            'max_domains' => ['required', 'integer', 'min:1', 'max:1000'],
-            'max_subdomains' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_databases' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_ftp_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_email_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
-            'features' => ['nullable', 'array'],
-            'features.*' => ['boolean'],
-        ]);
+        $validated = $request->validate($this->packageValidationRules());
 
         $package = $this->createPackage->handle(
             name: new PackageName($validated['name']),
@@ -86,18 +84,7 @@ class PackageController extends Controller
      */
     public function update(Request $request, Package $package): RedirectResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:50'],
-            'disk_quota_mb' => ['required', 'integer', 'min:0', 'max:1048576'],
-            'bandwidth_mb' => ['required', 'integer', 'min:0', 'max:10485760'],
-            'max_domains' => ['required', 'integer', 'min:1', 'max:1000'],
-            'max_subdomains' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_databases' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_ftp_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
-            'max_email_accounts' => ['required', 'integer', 'min:0', 'max:1000'],
-            'features' => ['nullable', 'array'],
-            'features.*' => ['boolean'],
-        ]);
+        $validated = $request->validate($this->packageValidationRules());
 
         $this->updatePackage->handle(
             package: $package,
@@ -110,6 +97,49 @@ class PackageController extends Controller
         );
 
         return redirect()->route('packages.index')->with('success', "Package '{$package->name}' updated.");
+    }
+
+    /**
+     * Validation rules aligned with ResourceQuotas invariants (0 = unlimited).
+     *
+     * @return array<string, mixed>
+     */
+    private function packageValidationRules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'max:50'],
+            'disk_quota_mb' => [
+                'required',
+                'integer',
+                'min:0',
+                'max:'.ResourceQuotas::MAX_DISK_QUOTA_MB,
+                static function (string $attribute, mixed $value, \Closure $fail): void {
+                    $intVal = (int) $value;
+                    if ($intVal !== ResourceQuotas::UNLIMITED && $intVal < ResourceQuotas::MIN_DISK_QUOTA_MB) {
+                        $fail('The disk quota must be 0 (unlimited) or at least '.ResourceQuotas::MIN_DISK_QUOTA_MB.' MB.');
+                    }
+                },
+            ],
+            'bandwidth_mb' => [
+                'required',
+                'integer',
+                'min:0',
+                'max:'.ResourceQuotas::MAX_BANDWIDTH_MB,
+                static function (string $attribute, mixed $value, \Closure $fail): void {
+                    $intVal = (int) $value;
+                    if ($intVal !== ResourceQuotas::UNLIMITED && $intVal < ResourceQuotas::MIN_BANDWIDTH_MB) {
+                        $fail('The bandwidth limit must be 0 (unlimited) or at least '.ResourceQuotas::MIN_BANDWIDTH_MB.' MB.');
+                    }
+                },
+            ],
+            'max_domains' => ['required', 'integer', 'min:0', 'max:'.ResourceQuotas::MAX_RESOURCE_COUNT],
+            'max_subdomains' => ['required', 'integer', 'min:0', 'max:'.ResourceQuotas::MAX_RESOURCE_COUNT],
+            'max_databases' => ['required', 'integer', 'min:0', 'max:'.ResourceQuotas::MAX_RESOURCE_COUNT],
+            'max_ftp_accounts' => ['required', 'integer', 'min:0', 'max:'.ResourceQuotas::MAX_RESOURCE_COUNT],
+            'max_email_accounts' => ['required', 'integer', 'min:0', 'max:'.ResourceQuotas::MAX_RESOURCE_COUNT],
+            'features' => ['nullable', 'array'],
+            'features.*' => ['boolean'],
+        ];
     }
 
     /**

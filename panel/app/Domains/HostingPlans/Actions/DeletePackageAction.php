@@ -7,6 +7,7 @@ namespace App\Domains\HostingPlans\Actions;
 use App\Domains\HostingPlans\Models\Package;
 use App\Domains\Shared\Contracts\AuditLoggerInterface;
 use DomainException;
+use Illuminate\Support\Facades\DB;
 
 class DeletePackageAction
 {
@@ -19,12 +20,21 @@ class DeletePackageAction
         ?int $actorId,
         ?string $ipAddress,
     ): string {
-        if ($package->users()->exists()) {
-            throw new DomainException("Cannot delete package '{$package->name}' because it still has assigned users.");
-        }
+        $name = DB::transaction(function () use ($package): string {
+            $lockedPackage = Package::query()->whereKey($package->getKey())->lockForUpdate()->first();
+            if (! $lockedPackage instanceof Package) {
+                throw new DomainException("Package '{$package->name}' no longer exists.");
+            }
 
-        $name = $package->name;
-        $package->delete();
+            if ($lockedPackage->users()->exists()) {
+                throw new DomainException("Cannot delete package '{$lockedPackage->name}' because it still has assigned users.");
+            }
+
+            $packageName = $lockedPackage->name;
+            $lockedPackage->delete();
+
+            return $packageName;
+        });
 
         ($this->auditLogger ?? app(AuditLoggerInterface::class))->log([
             'user_id' => $actorId,

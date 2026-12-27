@@ -73,12 +73,18 @@ enum PanelFeature: string
     /**
      * OS-backed features requiring daemon reconciliation when revoked.
      *
+     * Invariant: `Ftp` and `Mail` are OS-backed (revocation suspends accounts and terminates
+     * active Pure-FTPd / Dovecot sessions). `Databases` is intentionally panel-management-only
+     * revocation so editing a hosting plan does not break live tenant web applications that
+     * depend on existing MariaDB credentials.
+     *
      * @return list<self>
      */
     public static function osBacked(): array
     {
         return [
             self::Ftp,
+            self::Mail,
         ];
     }
 

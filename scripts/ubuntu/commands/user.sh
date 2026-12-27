@@ -82,17 +82,64 @@ get_dir_bytes() {
     fi
 }
 
+resolve_quota_mountpoint() {
+    local target_path="${LC_HOME_ROOT:-/home}"
+    if [[ ! -e "${target_path}" ]]; then
+        target_path="/"
+    fi
+    local mount_point=""
+    mount_point=$(df --output=target "${target_path}" 2>/dev/null | tail -n 1 | xargs || true)
+    if [[ -z "${mount_point}" ]]; then
+        mount_point="/"
+    fi
+    printf "%s" "${mount_point}"
+}
+
+fs_quota_enabled_on_mount() {
+    local mount_point="$1"
+    if command -v quotaon >/dev/null 2>&1; then
+        if quotaon -p "${mount_point}" 2>/dev/null | grep -qiE 'user quota.*is on'; then
+            return 0
+        fi
+    fi
+    if [[ -r /proc/mounts ]]; then
+        if awk -v mp="${mount_point}" '$2 == mp && $4 ~ /(^|,)(usrquota|usrjquota|quota)(=|,|$)/ { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
 apply_fs_quota() {
     local user="$1"
     local quota_mb="$2"
+    local mount_point
+    mount_point=$(resolve_quota_mountpoint)
+
     if [[ "${LC_TEST_MODE:-0}" == "1" ]]; then
         return 0
     fi
-    if command -v setquota >/dev/null 2>&1; then
-        local soft_blocks=$(( quota_mb * 1024 ))
-        local hard_blocks=$(( quota_mb * 1024 ))
-        setquota -u "${user}" "${soft_blocks}" "${hard_blocks}" 0 0 / 2>/dev/null || true
+
+    if ! command -v setquota >/dev/null 2>&1; then
+        log_warn "setquota binary not available; skipping OS filesystem quota (${quota_mb}MB) for '${user}' on '${mount_point}'." >&2
+        return 0
     fi
+
+    if ! fs_quota_enabled_on_mount "${mount_point}"; then
+        # Container or non-quota filesystem: do not fail user updates, log notice to stderr/install log.
+        log_warn "User filesystem quotas are not enabled on mountpoint '${mount_point}'; skipping setquota for '${user}' (${quota_mb}MB)." >&2
+        return 0
+    fi
+
+    local soft_blocks=$(( quota_mb * 1024 ))
+    local hard_blocks=$(( quota_mb * 1024 ))
+    local err_out=""
+    if ! err_out=$(setquota -u "${user}" "${soft_blocks}" "${hard_blocks}" 0 0 "${mount_point}" 2>&1); then
+        log_error "Failed to apply filesystem quota (${quota_mb}MB) for user '${user}' on mountpoint '${mount_point}': ${err_out}"
+        return 1
+    fi
+
+    return 0
 }
 
 cmd_user_add() {

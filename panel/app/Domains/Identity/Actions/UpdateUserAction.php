@@ -147,7 +147,9 @@ class UpdateUserAction
             }
 
             if ($packageChanged && $newPackage) {
-                $user->package_id = $newPackage->id;
+                // Lock the target Package row to prevent a delete-vs-assign race with DeletePackageAction.
+                $lockedPackage = Package::query()->whereKey($newPackage->id)->lockForUpdate()->firstOrFail();
+                $user->package_id = $lockedPackage->id;
             }
 
             if ($keyChanged) {

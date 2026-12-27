@@ -50,12 +50,6 @@ class CreateDomainAction
         $quotaGate = $this->quotaGate ?? app(QuotaGate::class);
 
         $featureGate->authorize($context, PanelFeature::Domains);
-        $quotaGate->assertCanCreate(
-            context: $context,
-            resourceType: QuotaGate::RESOURCE_DOMAINS,
-            currentActiveCount: $quotaGate->activeDomainCount($user),
-            errorField: 'domain',
-        );
 
         $domainName = strtolower(trim($data['domain']));
         $phpVersion = $data['php_version'] ?? '83';
@@ -86,32 +80,41 @@ class CreateDomainAction
         $parentDomainId = $parentDomain?->id;
         $type = $parentDomain ? 'subdomain' : ($data['type'] ?? 'primary');
 
-        // 1. Provision virtual host via VhostDriverInterface
-        try {
-            $this->vhostDriver->create($domainName, $user->username, $phpVersion, $docRoot);
-        } catch (LcCliException $e) {
-            $msg = $e->getMessage();
-            Log::error("CreateDomainAction: vhost add failed for {$domainName}: {$msg}");
-            throw new RuntimeException($msg, previous: $e);
-        }
+        // Atomically lock owner quota, persist domain record, and provision vhost so
+        // OS failure rolls back the DB row and DB failure avoids orphaned OS artifacts.
+        $domain = $quotaGate->withOwnerQuotaLock(
+            context: $context,
+            resourceType: QuotaGate::RESOURCE_DOMAINS,
+            callback: function () use ($user, $parentDomainId, $domainName, $type, $docRoot, $publicSubpath, $phpVersion): Domain {
+                $domain = new Domain([
+                    'parent_domain_id' => $parentDomainId,
+                    'domain' => $domainName,
+                    'type' => $type,
+                    'document_root' => $docRoot,
+                    'public_path' => $publicSubpath ?: null,
+                    'php_version' => $phpVersion,
+                    'ssl_enabled' => false,
+                    'open_basedir_enabled' => false,
+                    'status' => 'active',
+                ]);
+                $domain->user_id = $user->id;
+                $domain->save();
 
-        // 2. Persist domain record in database
-        $domain = new Domain([
-            'parent_domain_id' => $parentDomainId,
-            'domain' => $domainName,
-            'type' => $type,
-            'document_root' => $docRoot,
-            'public_path' => $publicSubpath ?: null,
-            'php_version' => $phpVersion,
-            'ssl_enabled' => false,
-            'open_basedir_enabled' => false,
-            'status' => 'active',
-        ]);
-        $domain->user_id = $user->id;
-        $domain->save();
+                try {
+                    $this->vhostDriver->create($domainName, $user->username, $phpVersion, $docRoot);
+                } catch (LcCliException $e) {
+                    $msg = $e->getMessage();
+                    Log::error("CreateDomainAction: vhost add failed for {$domainName}: {$msg}");
+                    throw new RuntimeException($msg, previous: $e);
+                }
 
-        // Re-link any existing standalone/higher-level subdomains that belong under this new domain
-        $this->relinkExistingChildren($domain);
+                // Re-link any existing standalone/higher-level subdomains that belong under this new domain
+                $this->relinkExistingChildren($domain);
+
+                return $domain;
+            },
+            errorField: 'domain',
+        );
 
         $sslIssued = false;
         $sslQueued = false;
