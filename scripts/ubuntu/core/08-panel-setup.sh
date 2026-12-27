@@ -114,25 +114,28 @@ bootstrap_panel_app() {
         log_info "Laravel panel detected in ${LC_PANEL_DIR}. Running setup..."
         local db_pass
         db_pass=$(get_secret "mysql_panel_password")
+        local redis_pass
+        redis_pass=$(get_or_create_secret "redis_password" 32)
         local srv_ip
         srv_ip=$(get_server_ip)
 
         if [[ ! -f "${LC_PANEL_DIR}/.env" && -f "${LC_PANEL_DIR}/.env.example" ]]; then
-            cp "${LC_PANEL_DIR}/.env.example" "${LC_PANEL_DIR}/.env"
+            (umask 077; cp "${LC_PANEL_DIR}/.env.example" "${LC_PANEL_DIR}/.env")
         fi
 
         if [[ -f "${LC_PANEL_DIR}/.env" ]]; then
-            sed -E -i "s@^APP_ENV=.*@APP_ENV=production@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^APP_DEBUG=.*@APP_DEBUG=false@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^APP_URL=.*@APP_URL=https://${srv_ip}:${panel_port}@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^LC_DEV_MOCK=.*@LC_DEV_MOCK=false@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^DB_CONNECTION=.*@DB_CONNECTION=mysql@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^#?[[:space:]]*DB_HOST=.*@DB_HOST=127.0.0.1@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^#?[[:space:]]*DB_PORT=.*@DB_PORT=3306@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^#?[[:space:]]*DB_DATABASE=.*@DB_DATABASE=litecontrol@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^#?[[:space:]]*DB_USERNAME=.*@DB_USERNAME=litecontrol@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^#?[[:space:]]*DB_PASSWORD=.*@DB_PASSWORD=${db_pass}@" "${LC_PANEL_DIR}/.env"
-            sed -E -i "s@^QUEUE_CONNECTION=.*@QUEUE_CONNECTION=redis@" "${LC_PANEL_DIR}/.env"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "APP_ENV" "production"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "APP_DEBUG" "false"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "APP_URL" "https://${srv_ip}:${panel_port}"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "LC_DEV_MOCK" "false"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_CONNECTION" "mysql"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_HOST" "127.0.0.1"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_PORT" "3306"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_DATABASE" "litecontrol"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_USERNAME" "litecontrol"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "DB_PASSWORD" "${db_pass}"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "QUEUE_CONNECTION" "redis"
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "REDIS_PASSWORD" "${redis_pass}"
         fi
 
         chown -R "${LC_USER}:${LC_GROUP}" "${LC_PANEL_DIR}"
@@ -142,20 +145,18 @@ bootstrap_panel_app() {
         local run_composer=""
         local system_composer
         system_composer="$(command -v composer 2>/dev/null || true)"
-        if [[ -n "${system_composer}" ]] && COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${system_composer}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+        if [[ -n "${system_composer}" ]] && su -s /bin/bash "${LC_USER}" -c "${php_bin} '${system_composer}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
             log_info "Using system Composer at ${system_composer}."
             run_composer="${php_bin} -d memory_limit=-1 ${system_composer}"
         else
-            if [[ -f "${composer_bin}" ]] && COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${composer_bin}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+            if [[ -f "${composer_bin}" ]] && su -s /bin/bash "${LC_USER}" -c "${php_bin} '${composer_bin}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
                 log_info "Reusing isolated Composer at ${composer_bin}."
             else
-                log_info "Fetching verified Composer standalone binary..."
-                mkdir -p "${LC_BASE_DIR}/bin"
-                curl -fsSL --connect-timeout 15 --max-time 30 -o "${composer_bin}" https://getcomposer.org/download/latest-stable/composer.phar || true
-                chmod 755 "${composer_bin}"
+                log_info "Fetching SHA-256 verified Composer standalone binary..."
+                lc_download_verified_composer "${composer_bin}" || true
             fi
             run_composer="${php_bin} -d memory_limit=-1 ${composer_bin}"
-            if [[ ! -f "${composer_bin}" ]] || ! COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${composer_bin}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+            if [[ ! -f "${composer_bin}" ]] || ! su -s /bin/bash "${LC_USER}" -c "${php_bin} '${composer_bin}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
                 run_composer="/usr/local/bin/composer"
             fi
         fi
@@ -236,11 +237,7 @@ $sapi = PHP_SAPI;
 EOF
     fi
 
-    chown -R "${LC_USER}:${LC_GROUP}" "${LC_PANEL_DIR}"
-    chmod -R 755 "${LC_PANEL_DIR}"
-    if [[ -d "${LC_PANEL_DIR}/storage" ]]; then
-        chmod -R 775 "${LC_PANEL_DIR}/storage" "${LC_PANEL_DIR}/bootstrap/cache"
-    fi
+    lc_harden_panel_permissions "${LC_PANEL_DIR}"
 }
 
 configure_ols_server() {

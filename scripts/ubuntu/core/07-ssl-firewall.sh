@@ -9,17 +9,29 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/common.sh
 source "${SCRIPT_DIR}/../lib/common.sh"
 
+ACME_SH_VERSION="${ACME_SH_VERSION:-3.1.0}"
+
 install_acme_sh() {
-    log_step "07. Configuring SSL Engine (acme.sh) and UFW Firewall"
+    log_step "07. Configuring SSL Engine (acme.sh ${ACME_SH_VERSION}) and UFW Firewall"
 
     if [[ ! -f /root/.acme.sh/acme.sh ]]; then
-        log_info "Installing acme.sh SSL client..."
-        curl -fsSL https://get.acme.sh | sh -s email=admin@localhost >/dev/null 2>&1 || true
+        log_info "Installing pinned acme.sh ${ACME_SH_VERSION} SSL client..."
+        local acme_tmp_dir
+        acme_tmp_dir="$(lc_make_secure_tmpdir "lc-acme")"
+        local acme_tar="${acme_tmp_dir}/acme.sh-${ACME_SH_VERSION}.tar.gz"
+        local acme_url="https://github.com/acmesh-official/acme.sh/archive/refs/tags/${ACME_SH_VERSION}.tar.gz"
+        if curl -fsSL -o "${acme_tar}" "${acme_url}"; then
+            mkdir -p "${acme_tmp_dir}/src"
+            tar -xzf "${acme_tar}" --strip-components=1 -C "${acme_tmp_dir}/src"
+            (cd "${acme_tmp_dir}/src" && ./acme.sh --install -m admin@localhost --no-cron >/dev/null 2>&1 || ./acme.sh --install -m admin@localhost >/dev/null 2>&1) || true
+        else
+            log_warn "Failed to download pinned acme.sh ${ACME_SH_VERSION} release."
+        fi
+        rm -rf "${acme_tmp_dir}"
     fi
 
     if [[ -x /root/.acme.sh/acme.sh ]]; then
         /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
-        /root/.acme.sh/acme.sh --upgrade --auto-upgrade >/dev/null 2>&1 || true
         log_ok "acme.sh configured with Let's Encrypt CA."
     fi
 }

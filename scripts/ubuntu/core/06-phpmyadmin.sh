@@ -11,19 +11,31 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
 
 PMA_VERSION="${PMA_VERSION:-5.2.1}"
+PMA_SHA256="${PMA_SHA256:-656ff6f4858ede51387f388a5c9f704155397434f08d2872845367817f1c63b7}"
 
 install_phpmyadmin() {
     log_step "06. Installing and Configuring phpMyAdmin (${PMA_VERSION})"
 
     local pma_url="https://files.phpmyadmin.net/phpMyAdmin/${PMA_VERSION}/phpMyAdmin-${PMA_VERSION}-all-languages.tar.gz"
-    local tmp_tar="/tmp/phpmyadmin.tar.gz"
 
     if [[ ! -f "${LC_PMA_DIR}/index.php" ]]; then
         log_info "Downloading phpMyAdmin ${PMA_VERSION} from official mirror..."
-        wget -qO "${tmp_tar}" "${pma_url}"
+        local pma_tmp_dir
+        pma_tmp_dir="$(lc_make_secure_tmpdir "lc-pma")"
+        local tmp_tar="${pma_tmp_dir}/phpmyadmin.tar.gz"
+        if ! curl -fsSL -o "${tmp_tar}" "${pma_url}"; then
+            rm -rf "${pma_tmp_dir}"
+            log_error "Failed to download phpMyAdmin ${PMA_VERSION}."
+            return 1
+        fi
+        if ! printf "%s  %s\n" "${PMA_SHA256}" "${tmp_tar}" | sha256sum -c - >/dev/null 2>&1; then
+            rm -rf "${pma_tmp_dir}"
+            log_error "phpMyAdmin ${PMA_VERSION} SHA-256 checksum verification failed!"
+            return 1
+        fi
         mkdir -p "${LC_PMA_DIR}"
         tar -xzf "${tmp_tar}" --strip-components=1 -C "${LC_PMA_DIR}"
-        rm -f "${tmp_tar}"
+        rm -rf "${pma_tmp_dir}"
     else
         log_info "phpMyAdmin files already present at ${LC_PMA_DIR}."
     fi

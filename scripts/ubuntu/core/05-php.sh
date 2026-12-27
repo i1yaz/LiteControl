@@ -77,9 +77,11 @@ install_panel_nginx_and_fpm() {
     if ! apt-cache show "php${dotted_panel_ver}-fpm" >/dev/null 2>&1; then
         log_info "Adding packages.sury.org PHP repository for PHP ${dotted_panel_ver}-fpm..."
         apt_install lsb-release ca-certificates curl
-        curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
-        dpkg -i /tmp/debsuryorg-archive-keyring.deb
-        rm -f /tmp/debsuryorg-archive-keyring.deb
+        local sury_tmp_dir
+        sury_tmp_dir="$(lc_make_secure_tmpdir "lc-sury")"
+        curl -fsSL -o "${sury_tmp_dir}/debsuryorg-archive-keyring.deb" https://packages.sury.org/debsuryorg-archive-keyring.deb
+        dpkg -i "${sury_tmp_dir}/debsuryorg-archive-keyring.deb"
+        rm -rf "${sury_tmp_dir}"
         echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" > /etc/apt/sources.list.d/php.list
         apt_update
     fi
@@ -116,15 +118,18 @@ install_panel_nginx_and_fpm() {
         panel_php_bin=$(get_panel_php_bin)
         if [[ -x "${panel_php_bin}" ]]; then
             log_info "Installing Composer..."
+            local composer_tmp_dir
+            composer_tmp_dir="$(lc_make_secure_tmpdir "lc-composer")"
+            local setup_file="${composer_tmp_dir}/composer-setup.php"
             local expected_sig
             expected_sig=$(curl -fsSL https://composer.github.io/installer.sig || true)
-            "${panel_php_bin}" -r "copy('https://getcomposer.org/installer', '/tmp/composer-setup.php');" 2>/dev/null || true
-            if [[ -n "${expected_sig}" && -f /tmp/composer-setup.php ]]; then
+            curl -fsSL -o "${setup_file}" https://getcomposer.org/installer || true
+            if [[ -n "${expected_sig}" && -f "${setup_file}" ]]; then
                 local actual_sig
-                actual_sig=$("${panel_php_bin}" -r "echo hash_file('sha384', '/tmp/composer-setup.php');" 2>/dev/null || true)
+                actual_sig=$("${panel_php_bin}" -r "echo hash_file('sha384', \$argv[1]);" "${setup_file}" 2>/dev/null || true)
                 if [[ "${expected_sig}" == "${actual_sig}" ]]; then
-                    "${panel_php_bin}" /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer --quiet
-                    chmod +x /usr/local/bin/composer
+                    "${panel_php_bin}" "${setup_file}" --install-dir=/usr/local/bin --filename=composer --quiet
+                    chmod 0755 /usr/local/bin/composer
                     log_ok "Composer installed at /usr/local/bin/composer."
                 else
                     log_warn "Composer signature mismatch; falling back to apt composer package."
@@ -133,7 +138,7 @@ install_panel_nginx_and_fpm() {
             else
                 apt_install composer || true
             fi
-            rm -f /tmp/composer-setup.php
+            rm -rf "${composer_tmp_dir}"
         fi
     fi
 

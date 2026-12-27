@@ -144,25 +144,49 @@ fetch_target_source() {
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl rsync tar
     fi
 
+    local tmp_base="/run"
+    if [[ ! -d "${tmp_base}" || ! -w "${tmp_base}" ]]; then
+        tmp_base="${TMPDIR:-/tmp}"
+    fi
+
     if [[ -z "${UPGRADE_SRC_DIR}" ]]; then
-        UPGRADE_SRC_DIR="$(mktemp -d /tmp/litecontrol-upgrade.XXXXXX)"
+        UPGRADE_SRC_DIR="$(umask 077 && mktemp -d "${tmp_base}/litecontrol-upgrade.XXXXXX")"
+        chmod 700 "${UPGRADE_SRC_DIR}"
         UPGRADE_SRC_IS_TEMP=1
         trap cleanup_upgrade_src EXIT
     else
         mkdir -p "${UPGRADE_SRC_DIR}"
+        chmod 700 "${UPGRADE_SRC_DIR}"
     fi
 
     local archive_url=""
     local downloaded=0
+    local stage_dir
+    stage_dir="$(umask 077 && mktemp -d "${tmp_base}/litecontrol-stage.XXXXXX")"
+    chmod 700 "${stage_dir}"
 
     # 1. Try tag archive first (production default — no .git history on disk)
     for tag_candidate in "${TARGET_REF}" "v${TARGET_REF#v}"; do
         archive_url="https://github.com/${GITHUB_REPO_SLUG}/archive/refs/tags/${tag_candidate}.tar.gz"
-        if curl -fsSL "${archive_url}" | tar -xz --strip-components=1 -C "${UPGRADE_SRC_DIR}" 2>/dev/null; then
-            TARGET_REF="${tag_candidate}"
-            TARGET_IS_TAG=1
-            downloaded=1
-            break
+        local tar_name="${tag_candidate}.tar.gz"
+        local tar_path="${stage_dir}/${tar_name}"
+        local sums_path="${stage_dir}/checksums.txt"
+        rm -f "${tar_path}" "${sums_path}"
+        if curl -fsSL "${archive_url}" -o "${tar_path}" 2>/dev/null; then
+            if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/releases/download/${tag_candidate}/checksums.txt" -o "${sums_path}" 2>/dev/null \
+                && grep -qE "[[:space:]]${tar_name}$" "${sums_path}"; then
+                if ! (cd "${stage_dir}" && grep -E "[[:space:]]${tar_name}$" checksums.txt | sha256sum -c - >/dev/null 2>&1); then
+                    printf "%s[ERROR]%s SHA-256 checksum verification failed for release archive '%s'.\n" "${C_RED}" "${C_RESET}" "${tar_name}" >&2
+                    rm -rf "${stage_dir}"
+                    exit 1
+                fi
+            fi
+            if tar -xzf "${tar_path}" --strip-components=1 -C "${UPGRADE_SRC_DIR}" 2>/dev/null; then
+                TARGET_REF="${tag_candidate}"
+                TARGET_IS_TAG=1
+                downloaded=1
+                break
+            fi
         fi
         rm -rf "${UPGRADE_SRC_DIR:?}"/*
     done
@@ -170,13 +194,17 @@ fetch_target_source() {
     # 2. Try branch archive (dev/testing — still no .git history on disk)
     if [[ "${downloaded}" -eq 0 ]]; then
         archive_url="https://github.com/${GITHUB_REPO_SLUG}/archive/refs/heads/${TARGET_REF}.tar.gz"
-        if curl -fsSL "${archive_url}" | tar -xz --strip-components=1 -C "${UPGRADE_SRC_DIR}" 2>/dev/null; then
+        local branch_tar="${stage_dir}/branch.tar.gz"
+        if curl -fsSL "${archive_url}" -o "${branch_tar}" 2>/dev/null \
+            && tar -xzf "${branch_tar}" --strip-components=1 -C "${UPGRADE_SRC_DIR}" 2>/dev/null; then
             TARGET_IS_TAG=0
             downloaded=1
         else
             rm -rf "${UPGRADE_SRC_DIR:?}"/*
         fi
     fi
+
+    rm -rf "${stage_dir}"
 
     # 3. Fallback to shallow git clone (e.g., private repo or commit SHA)
     if [[ "${downloaded}" -eq 0 ]]; then
@@ -395,13 +423,13 @@ ensure_panel_composer() {
 
     local system_composer
     system_composer="$(command -v composer 2>/dev/null || true)"
-    if [[ -n "${system_composer}" ]] && COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${system_composer}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+    if [[ -n "${system_composer}" ]] && su -s /bin/bash "${LC_USER}" -c "${php_bin} '${system_composer}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
         log_info "Using system Composer at ${system_composer}."
         return 0
     fi
 
     if [[ -x "${composer_bin}" && -f "${composer_bin}" ]]; then
-        if COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${composer_bin}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+        if su -s /bin/bash "${LC_USER}" -c "${php_bin} '${composer_bin}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
             log_info "Reusing isolated Composer at ${composer_bin}."
             return 0
         fi
@@ -409,14 +437,10 @@ ensure_panel_composer() {
         rm -f "${composer_bin}"
     fi
 
-    log_info "Fetching verified Composer official phar..."
-    mkdir -p "${LC_BASE_DIR}/bin"
-    if curl -fsSL --connect-timeout 15 --max-time 30 -o "${composer_bin}" https://getcomposer.org/download/latest-stable/composer.phar; then
-        chmod 755 "${composer_bin}"
-        if COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${composer_bin}" --version --no-interaction </dev/null >/dev/null 2>&1; then
-            log_ok "Verified Composer phar installed at ${composer_bin}."
-            return 0
-        fi
+    log_info "Fetching SHA-256 verified Composer official phar..."
+    if lc_download_verified_composer "${composer_bin}"; then
+        log_ok "Verified Composer phar installed at ${composer_bin}."
+        return 0
     fi
 
     # Fallback if download failed or curl unavailable
@@ -464,7 +488,7 @@ upgrade_laravel_panel() {
         local composer_bin=""
         local system_composer
         system_composer="$(command -v composer 2>/dev/null || true)"
-        if [[ -n "${system_composer}" ]] && COMPOSER_ALLOW_SUPERUSER=1 "${php_bin}" "${system_composer}" --version --no-interaction </dev/null >/dev/null 2>&1; then
+        if [[ -n "${system_composer}" ]] && su -s /bin/bash "${LC_USER}" -c "${php_bin} '${system_composer}' --version --no-interaction" </dev/null >/dev/null 2>&1; then
             composer_bin="${php_bin} -d memory_limit=-1 ${system_composer}"
         elif [[ -f "${LC_BASE_DIR}/bin/composer.phar" ]]; then
             composer_bin="${php_bin} -d memory_limit=-1 ${LC_BASE_DIR}/bin/composer.phar"
@@ -502,6 +526,12 @@ upgrade_laravel_panel() {
             fi
         fi
 
+        if [[ -f "${LC_PANEL_DIR}/.env" ]]; then
+            local redis_pass
+            redis_pass=$(get_or_create_secret "redis_password" 32)
+            lc_set_env_var "${LC_PANEL_DIR}/.env" "REDIS_PASSWORD" "${redis_pass}"
+        fi
+
         log_info "Running database migrations and refreshing caches..."
         su -s /bin/bash "${LC_USER}" -c "cd '${LC_PANEL_DIR}' && ${php_bin} artisan migrate --force"
         su -s /bin/bash "${LC_USER}" -c "cd '${LC_PANEL_DIR}' && ${php_bin} artisan optimize:clear"
@@ -512,13 +542,162 @@ upgrade_laravel_panel() {
         su -s /bin/bash "${LC_USER}" -c "cd '${LC_PANEL_DIR}' && ${php_bin} artisan up" 2>/dev/null || true
     fi
 
-    chown -R "${LC_USER}:${LC_GROUP}" "${LC_PANEL_DIR}"
-    chmod -R 755 "${LC_PANEL_DIR}"
-    if [[ -d "${LC_PANEL_DIR}/storage" ]]; then
-        chmod -R 775 "${LC_PANEL_DIR}/storage" "${LC_PANEL_DIR}/bootstrap/cache"
-    fi
+    lc_harden_panel_permissions "${LC_PANEL_DIR}"
 
     log_ok "Laravel panel application updated and migrated."
+}
+
+reconcile_tenant_home_permissions() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        log_warn "python3 not found; skipping safe tenant home permission reconciliation."
+        return 0
+    fi
+
+    LC_HOME_ROOT="${LC_HOME_ROOT}" \
+    LC_CONF_DIR="${LC_CONF_DIR}" \
+    LC_USER="${LC_USER}" \
+    LC_TEST_MODE="${LC_TEST_MODE:-0}" \
+    python3 - <<'PY'
+import errno
+import os
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+home_root = os.environ.get("LC_HOME_ROOT", "/home")
+conf_dir = os.environ.get("LC_CONF_DIR", "/etc/litecontrol")
+lc_user = os.environ.get("LC_USER", "litecontrol")
+is_test = os.environ.get("LC_TEST_MODE", "0") == "1"
+users_dir = os.path.join(conf_dir, "users")
+has_setfacl = shutil.which("setfacl") is not None
+user_re = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+skip_dirs = {"logs", "backups", "tmp"}
+
+
+def apply_acl(fd: int, specs: list[list[str]]) -> None:
+    if not has_setfacl or is_test:
+        return
+    fd_path = f"/proc/self/fd/{fd}"
+    for spec in specs:
+        subprocess.run(
+            ["setfacl", *spec, fd_path],
+            pass_fds=(fd,),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def open_dir_nofollow(parent_fd: int, name: str, display_path: str) -> int | None:
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(name, flags, dir_fd=parent_fd)
+    except OSError as exc:
+        is_symlink = exc.errno == errno.ELOOP
+        if not is_symlink and exc.errno == errno.ENOTDIR:
+            try:
+                is_symlink = stat.S_ISLNK(os.lstat(name, dir_fd=parent_fd).st_mode)
+            except OSError:
+                is_symlink = False
+        if is_symlink:
+            print(f"[WARN] Skipping symlinked directory during permission reconciliation: {display_path}", file=sys.stderr)
+        elif exc.errno not in (errno.ENOENT, errno.ENOTDIR):
+            print(f"[WARN] Could not open directory {display_path}: {exc}", file=sys.stderr)
+        return None
+
+
+if not os.path.isdir(users_dir) or not os.path.isdir(home_root):
+    sys.exit(0)
+
+registered_users: list[str] = []
+for entry in sorted(os.listdir(users_dir)):
+    if not entry.endswith(".conf"):
+        continue
+    uname = entry[:-5]
+    if user_re.match(uname):
+        registered_users.append(uname)
+
+try:
+    root_fd = os.open(home_root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+except OSError as exc:
+    print(f"[WARN] Skipping home root {home_root}: {exc}", file=sys.stderr)
+    sys.exit(0)
+
+try:
+    for uname in registered_users:
+        expected_uid = None
+        if not is_test:
+            try:
+                expected_uid = pwd.getpwnam(uname).pw_uid
+            except KeyError:
+                print(f"[WARN] Skipping registered tenant '{uname}': OS account not found", file=sys.stderr)
+                continue
+
+        u_path = os.path.join(home_root, uname)
+        u_fd = open_dir_nofollow(root_fd, uname, u_path)
+        if u_fd is None:
+            continue
+
+        try:
+            u_stat = os.fstat(u_fd)
+            if expected_uid is not None and u_stat.st_uid != expected_uid:
+                print(f"[WARN] Skipping {u_path}: UID {u_stat.st_uid} does not match expected tenant UID {expected_uid}", file=sys.stderr)
+                continue
+
+            os.fchmod(u_fd, 0o711)
+            apply_acl(u_fd, [
+                ["-m", "u:nobody:x"],
+                ["-m", f"u:{lc_user}:r-x"],
+                ["-d", "-m", f"u:{lc_user}:r-x"],
+            ])
+
+            for vh_name in sorted(os.listdir(u_fd)):
+                if vh_name.startswith(".") or vh_name in skip_dirs:
+                    continue
+                vh_path = os.path.join(u_path, vh_name)
+                vh_fd = open_dir_nofollow(u_fd, vh_name, vh_path)
+                if vh_fd is None:
+                    continue
+                try:
+                    vh_stat = os.fstat(vh_fd)
+                    if expected_uid is not None and vh_stat.st_uid != expected_uid:
+                        print(f"[WARN] Skipping {vh_path}: UID mismatch", file=sys.stderr)
+                        continue
+
+                    os.fchmod(vh_fd, 0o755)
+                    apply_acl(vh_fd, [
+                        ["-m", "u:nobody:x"],
+                        ["-m", f"u:{lc_user}:r-x"],
+                        ["-d", "-m", f"u:{lc_user}:r-x"],
+                    ])
+
+                    pub_path = os.path.join(vh_path, "public_html")
+                    pub_fd = open_dir_nofollow(vh_fd, "public_html", pub_path)
+                    if pub_fd is not None:
+                        try:
+                            pub_stat = os.fstat(pub_fd)
+                            if expected_uid is not None and pub_stat.st_uid != expected_uid:
+                                print(f"[WARN] Skipping {pub_path}: UID mismatch", file=sys.stderr)
+                                continue
+                            os.fchmod(pub_fd, 0o755)
+                            apply_acl(pub_fd, [
+                                ["-m", "u:nobody:r-x"],
+                                ["-m", f"u:{lc_user}:rwX"],
+                                ["-d", "-m", f"u:{lc_user}:rwX"],
+                                ["-m", "m::r-x,d:m::r-x"],
+                            ])
+                        finally:
+                            os.close(pub_fd)
+                finally:
+                    os.close(vh_fd)
+        finally:
+            os.close(u_fd)
+finally:
+    os.close(root_fd)
+PY
 }
 
 reconcile_panel_services() {
@@ -562,6 +741,43 @@ reconcile_panel_services() {
         sed "s|__PANEL_PHP_BIN__|${panel_php_bin}|g" "${LC_BASE_DIR}/templates/system/litecontrol-worker.service" > /etc/systemd/system/litecontrol-worker.service
     fi
 
+    # Reconcile Redis authentication and panel .env REDIS_PASSWORD before restarting PHP-FPM & worker
+    if [[ -f /etc/redis/redis.conf ]]; then
+        lc_configure_redis_auth "/etc/redis/redis.conf" || true
+        if [[ -f "${LC_PANEL_DIR}/.env" ]]; then
+            local redis_pass
+            redis_pass=$(get_secret "redis_password" 2>/dev/null || true)
+            if [[ -n "${redis_pass}" ]]; then
+                lc_set_env_var "${LC_PANEL_DIR}/.env" "REDIS_PASSWORD" "${redis_pass}"
+            fi
+        fi
+        if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
+            systemctl restart redis-server >/dev/null 2>&1 || systemctl restart redis >/dev/null 2>&1 || true
+        fi
+        if [[ -f "${LC_PANEL_DIR}/artisan" ]]; then
+            local artisan_php_bin
+            artisan_php_bin=$(get_panel_php_bin)
+            su -s /bin/bash "${LC_USER}" -c "cd '${LC_PANEL_DIR}' && ${artisan_php_bin} artisan config:clear && ${artisan_php_bin} artisan config:cache" 2>/dev/null || true
+        fi
+    fi
+
+    # Enforce strict permissions on panel directory, .env, and Pure-FTPd MySQL config
+    lc_harden_panel_permissions "${LC_PANEL_DIR}"
+    if [[ -f /etc/pure-ftpd/db/mysql.conf && ! -L /etc/pure-ftpd/db/mysql.conf ]]; then
+        chown root:root /etc/pure-ftpd/db/mysql.conf 2>/dev/null || true
+        chmod 600 /etc/pure-ftpd/db/mysql.conf 2>/dev/null || true
+    fi
+
+    # Reconcile OpenLiteSpeed global symlink owner check if still using legacy insecure defaults
+    if [[ -f "${OLS_CONF}" && ! -L "${OLS_CONF}" ]] && grep -qE '^[[:space:]]*(followSymbolLink[[:space:]]+1|checkSymbolLink[[:space:]]+0)[[:space:]]*$' "${OLS_CONF}"; then
+        ols_backup_config
+        sed -E -i 's/^([[:space:]]*followSymbolLink[[:space:]]+)1([[:space:]]*)$/\12\2/' "${OLS_CONF}"
+        sed -E -i 's/^([[:space:]]*checkSymbolLink[[:space:]]+)0([[:space:]]*)$/\11\2/' "${OLS_CONF}"
+        if [[ "${LC_TEST_MODE:-0}" != "1" ]]; then
+            ols_safe_reload || log_warn "OpenLiteSpeed reload warning after symlink policy update."
+        fi
+    fi
+
     systemctl daemon-reload
     systemctl enable litecontrol-php.service litecontrol-panel.service litecontrol-worker.service >/dev/null 2>&1 || true
     systemctl restart litecontrol-php.service || true
@@ -572,36 +788,8 @@ reconcile_panel_services() {
         return 1
     fi
 
-    # Ensure permissions for all existing user home and vhost directories so panel worker can manage files
-    # (Top-level doorways only - NEVER touches or overwrites inner customer files)
-    if command -v setfacl >/dev/null 2>&1; then
-        for u_dir in "${LC_HOME_ROOT}"/*; do
-            if [[ -d "${u_dir}" ]]; then
-                chmod 711 "${u_dir}" 2>/dev/null || true
-                setfacl -m u:nobody:x "${u_dir}" 2>/dev/null || true
-                setfacl -m u:"${LC_USER}":r-x "${u_dir}" 2>/dev/null || true
-                setfacl -d -m u:"${LC_USER}":r-x "${u_dir}" 2>/dev/null || true
-
-                # Check inside each domain directory
-                for vh_dir in "${u_dir}"/*; do
-                    if [[ -d "${vh_dir}" && "$(basename "${vh_dir}")" != "logs" && "$(basename "${vh_dir}")" != "backups" && "$(basename "${vh_dir}")" != "tmp" ]]; then
-                        chmod 755 "${vh_dir}" 2>/dev/null || true
-                        setfacl -m u:nobody:x "${vh_dir}" 2>/dev/null || true
-                        setfacl -m u:"${LC_USER}":r-x "${vh_dir}" 2>/dev/null || true
-                        setfacl -d -m u:"${LC_USER}":r-x "${vh_dir}" 2>/dev/null || true
-
-                        if [[ -d "${vh_dir}/public_html" ]]; then
-                            chmod 755 "${vh_dir}/public_html" 2>/dev/null || true
-                            setfacl -m u:nobody:r-x "${vh_dir}/public_html" 2>/dev/null || true
-                            setfacl -m u:"${LC_USER}":rwX "${vh_dir}/public_html" 2>/dev/null || true
-                            setfacl -d -m u:"${LC_USER}":rwX "${vh_dir}/public_html" 2>/dev/null || true
-                            setfacl -m m::r-x,d:m::r-x "${vh_dir}/public_html" 2>/dev/null || true
-                        fi
-                    fi
-                done
-            fi
-        done
-    fi
+    # Safely reconcile top-level tenant home/vhost permissions using O_NOFOLLOW + UID checks
+    reconcile_tenant_home_permissions
 
     # Record installed version
     local new_version="${TARGET_REF#v}"
@@ -660,10 +848,8 @@ main() {
     printf "%s======================================================================%s\n" "${C_GREEN}${C_BOLD}" "${C_RESET}"
 }
 
-{
-    if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
-        main "$@"
-    fi
+if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
+    main "$@"
     exit $?
-}
+fi
 

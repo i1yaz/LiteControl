@@ -235,6 +235,53 @@ class BackupSecurityTest(unittest.TestCase):
         )
         self.assertIn("--defaults-extra-file=", content)
 
+    def test_restore_databases_escapes_grant_wildcards(self) -> None:
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("backup_helper", str(BACKUP_HELPER))
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        secrets_dir = self.conf_dir / "secrets"
+        secrets_dir.mkdir(parents=True, exist_ok=True)
+        (secrets_dir / "mysql_root_password").write_text("rootpass123\n", encoding="utf-8")
+
+        arch = self.home_root / "alice" / "backups" / "wildcard.tar.gz"
+        make_tar_gz(arch, [
+            ("databases/client__wp.sql", "SELECT 1;\n", {}),
+        ])
+
+        captured_setup_sql: list[str] = []
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd and cmd[0] == "mysql" and "--help" in cmd:
+                return mock.Mock(returncode=0, stdout="--sandbox\n", stderr="")
+            if cmd and cmd[0] == "mysql" and kwargs.get("input") is not None:
+                captured_setup_sql.append(kwargs["input"].decode("utf-8"))
+                return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with tarfile.open(arch, "r:gz") as tar:
+            members = [(m, "client__wp") for m in tar.getmembers()]
+            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
+                restored = mod.restore_databases(
+                    tar=tar,
+                    db_entries=members,
+                    conf_dir=str(self.conf_dir),
+                    uid=os.getuid() if hasattr(os, "getuid") else 0,
+                    gid=os.getgid() if hasattr(os, "getgid") else 0,
+                    is_test_mode=False,
+                )
+
+        self.assertEqual(restored, ["client__wp"])
+        self.assertTrue(captured_setup_sql, "Expected setup_sql to be sent to mysql")
+        setup_sql = captured_setup_sql[0]
+        self.assertIn("CREATE DATABASE IF NOT EXISTS `client__wp`;", setup_sql)
+        self.assertIn("ON `client\\_\\_wp`.*", setup_sql)
+        self.assertNotIn("ON `client__wp`.*", setup_sql)
+
 
 if __name__ == "__main__":
     unittest.main()

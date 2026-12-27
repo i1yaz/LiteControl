@@ -90,8 +90,10 @@ export CSF_CONF="${SANDBOX_DIR}/etc/csf/csf.conf"
 export CRON_BACKUP_FILE="${SANDBOX_DIR}/etc/cron.d/litecontrol-backups"
 
 # Initialize sandbox
-mkdir -p "${OLS_DIR}/conf" "${OLS_DIR}/bin" "${OLS_DIR}/logs" "${OLS_VHOSTS_DIR}" "${LC_SSL_DIR}" "${LC_LOG_DIR}"
+mkdir -p "${OLS_DIR}/conf" "${OLS_DIR}/bin" "${OLS_DIR}/logs" "${OLS_VHOSTS_DIR}" "${LC_SSL_DIR}" "${LC_LOG_DIR}" "${LC_SECRETS_DIR}"
 mkdir -p "$(dirname "${SSHD_CONFIG_FILE}")" "${SANDBOX_DIR}/etc/cron.d"
+printf "test_panel_db_pass" > "${LC_SECRETS_DIR}/mysql_panel_password"
+chmod 600 "${LC_SECRETS_DIR}/mysql_panel_password"
 
 # Copy base OLS config
 sed -e "s/__SERVER_NAME__/test.local/g" \

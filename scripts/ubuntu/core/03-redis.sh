@@ -17,21 +17,19 @@ install_and_configure_redis() {
 
     local redis_conf="/etc/redis/redis.conf"
     if [[ -f "${redis_conf}" ]]; then
-        cp -a "${redis_conf}" "${redis_conf}.bak"
-        # Ensure Redis binds strictly to IPv4 localhost
-        sed -i 's/^bind .*/bind 127.0.0.1/' "${redis_conf}" || true
-        # Ensure systemd supervision is enabled
-        sed -i 's/^#\?supervised .*/supervised systemd/' "${redis_conf}" || true
+        lc_configure_redis_auth "${redis_conf}"
     fi
 
     systemctl enable redis-server >/dev/null 2>&1 || true
     systemctl restart redis-server
 
-    if redis-cli ping 2>/dev/null | grep -q "PONG"; then
+    local redis_pass
+    redis_pass="$(get_secret "redis_password")"
+    if REDISCLI_AUTH="${redis_pass}" redis-cli ping 2>/dev/null | grep -q "PONG"; then
         mark_module_installed "redis"
-        log_ok "Redis server installed and responding on 127.0.0.1:6379."
+        log_ok "Redis server installed with requirepass authentication on 127.0.0.1:6379."
     else
-        log_error "Redis service started but did not respond to PING."
+        log_error "Redis service started but did not respond to authenticated PING."
         return 1
     fi
 }

@@ -1,6 +1,6 @@
 [Unit]
 Description=LiteControl Isolated Panel PHP-FPM Service
-After=network.target mariadb.service redis-server.service
+After=network.target mariadb.service redis-server.service redis.service
 
 [Service]
 Type=simple

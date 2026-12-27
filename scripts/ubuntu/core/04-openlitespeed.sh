@@ -14,9 +14,11 @@ install_openlitespeed() {
 
     if [[ ! -x "${OLS_BIN}" ]]; then
         log_info "Adding official LiteSpeed repository..."
-        wget -qO /tmp/openlitespeed-repo.sh https://repo.litespeed.sh
-        bash /tmp/openlitespeed-repo.sh
-        rm -f /tmp/openlitespeed-repo.sh
+        local ols_tmp_dir
+        ols_tmp_dir="$(lc_make_secure_tmpdir "lc-ols-repo")"
+        curl -fsSL https://repo.litespeed.sh -o "${ols_tmp_dir}/openlitespeed-repo.sh"
+        bash "${ols_tmp_dir}/openlitespeed-repo.sh"
+        rm -rf "${ols_tmp_dir}"
 
         apt_update
         apt_install openlitespeed
@@ -30,8 +32,8 @@ install_openlitespeed() {
 
     if [[ -x "${OLS_DIR}/admin/fcgi-bin/admin_php" ]]; then
         local enc_pass
-        enc_pass=$("${OLS_DIR}/admin/fcgi-bin/admin_php" -q "${OLS_DIR}/admin/misc/htpasswd.php" "${ols_pass}")
-        printf "admin:%s\n" "${enc_pass}" > "${OLS_DIR}/admin/conf/htpasswd"
+        enc_pass=$(printf '%s' "${ols_pass}" | "${OLS_DIR}/admin/fcgi-bin/admin_php" -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT);')
+        (umask 077; printf "admin:%s\n" "${enc_pass}" > "${OLS_DIR}/admin/conf/htpasswd")
         chown lsadm:lsadm "${OLS_DIR}/admin/conf/htpasswd"
         chmod 600 "${OLS_DIR}/admin/conf/htpasswd"
         log_ok "OpenLiteSpeed WebAdmin credentials updated."

@@ -293,6 +293,179 @@ get_or_create_secret() {
     fi
 }
 
+lc_make_secure_tmpdir() {
+    local prefix="${1:-litecontrol-tmp}"
+    local base_dir="/run"
+    if [[ "${LC_TEST_MODE:-0}" == "1" || ! -d "${base_dir}" || ! -w "${base_dir}" ]]; then
+        base_dir="${TMPDIR:-/tmp}"
+    fi
+    local tmp_dir
+    tmp_dir="$(umask 077 && mktemp -d "${base_dir}/${prefix}.XXXXXX")"
+    chmod 700 "${tmp_dir}"
+    printf "%s" "${tmp_dir}"
+}
+
+lc_set_env_var() {
+    local env_file="$1"
+    local key="$2"
+    local value="$3"
+
+    [[ -f "${env_file}" && ! -L "${env_file}" ]] || return 1
+
+    local env_dir tmp_file line found=0
+    env_dir="$(dirname "${env_file}")"
+    tmp_file="$(umask 077 && mktemp "${env_dir}/.env.tmp.XXXXXX")"
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ "${line}" =~ ^#?[[:space:]]*${key}= ]]; then
+            if [[ "${found}" -eq 0 ]]; then
+                printf "%s=%s\n" "${key}" "${value}" >> "${tmp_file}"
+                found=1
+            fi
+        else
+            printf "%s\n" "${line}" >> "${tmp_file}"
+        fi
+    done < "${env_file}"
+
+    if [[ "${found}" -eq 0 ]]; then
+        printf "%s=%s\n" "${key}" "${value}" >> "${tmp_file}"
+    fi
+
+    chmod 600 "${tmp_file}"
+    if [[ "$(id -u)" -eq 0 ]] && id "${LC_USER}" >/dev/null 2>&1; then
+        chown "${LC_USER}:${LC_GROUP}" "${tmp_file}" 2>/dev/null || true
+    fi
+    mv -f "${tmp_file}" "${env_file}"
+}
+
+lc_configure_redis_auth() {
+    local redis_conf="${1:-/etc/redis/redis.conf}"
+    local redis_pass
+    redis_pass="$(get_or_create_secret "redis_password" 32)"
+
+    if [[ ! -f "${redis_conf}" || -L "${redis_conf}" ]]; then
+        log_warn "Redis config not found or is a symlink: ${redis_conf}"
+        return 1
+    fi
+
+    if [[ ! -f "${redis_conf}.bak" ]]; then
+        cp -a "${redis_conf}" "${redis_conf}.bak"
+    fi
+
+    local conf_dir tmp_conf line
+    local set_bind=0 set_protected=0 set_supervised=0 set_requirepass=0
+    conf_dir="$(dirname "${redis_conf}")"
+    tmp_conf="$(umask 077 && mktemp "${conf_dir}/.redis.conf.tmp.XXXXXX")"
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ "${line}" =~ ^[[:space:]]*bind[[:space:]]+ ]]; then
+            if [[ "${set_bind}" -eq 0 ]]; then
+                printf "bind 127.0.0.1\n" >> "${tmp_conf}"
+                set_bind=1
+            fi
+        elif [[ "${line}" =~ ^[[:space:]]*#?[[:space:]]*protected-mode[[:space:]]+ ]]; then
+            if [[ "${set_protected}" -eq 0 ]]; then
+                printf "protected-mode yes\n" >> "${tmp_conf}"
+                set_protected=1
+            fi
+        elif [[ "${line}" =~ ^[[:space:]]*#?[[:space:]]*supervised[[:space:]]+ ]]; then
+            if [[ "${set_supervised}" -eq 0 ]]; then
+                printf "supervised systemd\n" >> "${tmp_conf}"
+                set_supervised=1
+            fi
+        elif [[ "${line}" =~ ^[[:space:]]*#?[[:space:]]*requirepass[[:space:]]+ ]]; then
+            if [[ "${set_requirepass}" -eq 0 ]]; then
+                printf "requirepass %s\n" "${redis_pass}" >> "${tmp_conf}"
+                set_requirepass=1
+            fi
+        else
+            printf "%s\n" "${line}" >> "${tmp_conf}"
+        fi
+    done < "${redis_conf}"
+
+    [[ "${set_bind}" -eq 0 ]] && printf "\nbind 127.0.0.1\n" >> "${tmp_conf}"
+    [[ "${set_protected}" -eq 0 ]] && printf "protected-mode yes\n" >> "${tmp_conf}"
+    [[ "${set_supervised}" -eq 0 ]] && printf "supervised systemd\n" >> "${tmp_conf}"
+    [[ "${set_requirepass}" -eq 0 ]] && printf "requirepass %s\n" "${redis_pass}" >> "${tmp_conf}"
+
+    mv -f "${tmp_conf}" "${redis_conf}"
+    if [[ "$(id -u)" -eq 0 ]]; then
+        if getent group redis >/dev/null 2>&1; then
+            chown root:redis "${redis_conf}"
+        else
+            chown root:root "${redis_conf}"
+        fi
+    fi
+    chmod 640 "${redis_conf}"
+}
+
+lc_harden_panel_permissions() {
+    local panel_dir="${1:-${LC_PANEL_DIR}}"
+    [[ -d "${panel_dir}" ]] || return 0
+
+    if [[ "$(id -u)" -eq 0 ]] && id "${LC_USER}" >/dev/null 2>&1; then
+        chown -R "${LC_USER}:${LC_GROUP}" "${panel_dir}"
+    fi
+
+    find "${panel_dir}" -type d -exec chmod 750 {} +
+    find "${panel_dir}" -type f -exec chmod 640 {} +
+
+    if [[ -f "${panel_dir}/artisan" ]]; then
+        chmod 750 "${panel_dir}/artisan"
+    fi
+    if [[ -d "${panel_dir}/storage" ]]; then
+        find "${panel_dir}/storage" -type d -exec chmod 770 {} +
+        find "${panel_dir}/storage" -type f -exec chmod 660 {} +
+    fi
+    if [[ -d "${panel_dir}/bootstrap/cache" ]]; then
+        find "${panel_dir}/bootstrap/cache" -type d -exec chmod 770 {} +
+        find "${panel_dir}/bootstrap/cache" -type f -exec chmod 660 {} +
+    fi
+    if [[ -f "${panel_dir}/.env" && ! -L "${panel_dir}/.env" ]]; then
+        if [[ "$(id -u)" -eq 0 ]] && id "${LC_USER}" >/dev/null 2>&1; then
+            chown "${LC_USER}:${LC_GROUP}" "${panel_dir}/.env"
+        fi
+        chmod 600 "${panel_dir}/.env"
+    fi
+}
+
+lc_download_verified_composer() {
+    local dest_bin="${1:-${LC_BASE_DIR}/bin/composer.phar}"
+    local php_bin
+    php_bin="$(get_panel_php_bin)"
+
+    local tmp_dir
+    tmp_dir="$(lc_make_secure_tmpdir "lc-composer")"
+    local tmp_phar="${tmp_dir}/composer.phar"
+    local tmp_sum="${tmp_dir}/composer.phar.sha256sum"
+
+    if ! curl -fsSL --connect-timeout 15 --max-time 60 -o "${tmp_phar}" https://getcomposer.org/download/latest-stable/composer.phar \
+        || ! curl -fsSL --connect-timeout 15 --max-time 30 -o "${tmp_sum}" https://getcomposer.org/download/latest-stable/composer.phar.sha256sum; then
+        rm -rf "${tmp_dir}"
+        log_error "Failed to download Composer phar or its SHA-256 checksum."
+        return 1
+    fi
+
+    local expected_sha actual_sha
+    expected_sha="$(awk '{print $1}' "${tmp_sum}")"
+    actual_sha="$(sha256sum "${tmp_phar}" | awk '{print $1}')"
+    if [[ -z "${expected_sha}" || "${expected_sha}" != "${actual_sha}" ]]; then
+        rm -rf "${tmp_dir}"
+        log_error "Composer phar SHA-256 checksum mismatch!"
+        return 1
+    fi
+
+    mkdir -p "$(dirname "${dest_bin}")"
+    install -m 0755 -o root -g root "${tmp_phar}" "${dest_bin}"
+    rm -rf "${tmp_dir}"
+
+    if id "${LC_USER}" >/dev/null 2>&1; then
+        su -s /bin/bash "${LC_USER}" -c "${php_bin} '${dest_bin}' --version --no-interaction" </dev/null >/dev/null 2>&1
+    else
+        "${php_bin}" "${dest_bin}" --version --no-interaction </dev/null >/dev/null 2>&1
+    fi
+}
+
 get_panel_port() {
     local port="${LC_DEFAULT_PORT:-8090}"
     if [[ -s "${LC_CONF_DIR}/port" ]]; then

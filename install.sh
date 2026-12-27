@@ -31,12 +31,17 @@ cleanup_install_src() {
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 else
-    # Executed via curl/wget pipe or bash -c string — use ephemeral temp dir (no .git left on disk)
+    # Executed via curl/wget pipe or bash -c string — use ephemeral 0700 temp dir (no .git left on disk)
     echo "==> Downloading LiteControl installer and scripts..."
     if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
         apt-get update -qq && apt-get install -y -qq curl tar
     fi
-    REPO_DIR="$(mktemp -d /tmp/litecontrol-install.XXXXXX)"
+    _tmp_base="/run"
+    if [[ ! -d "${_tmp_base}" || ! -w "${_tmp_base}" ]]; then
+        _tmp_base="${TMPDIR:-/tmp}"
+    fi
+    REPO_DIR="$(umask 077 && mktemp -d "${_tmp_base}/litecontrol-install.XXXXXX")"
+    chmod 700 "${REPO_DIR}"
     INSTALL_SRC_IS_TEMP=1
     trap cleanup_install_src EXIT
 
@@ -47,22 +52,41 @@ else
 
     downloaded=0
     if [[ -n "${INSTALL_REF}" ]]; then
-        if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/archive/refs/tags/${INSTALL_REF}.tar.gz" \
-            | tar -xz --strip-components=1 -C "${REPO_DIR}" 2>/dev/null; then
-            downloaded=1
-        else
-            rm -rf "${REPO_DIR:?}"/*
+        _stage_dir="$(umask 077 && mktemp -d "${_tmp_base}/litecontrol-stage.XXXXXX")"
+        chmod 700 "${_stage_dir}"
+        _tar_name="${INSTALL_REF}.tar.gz"
+        _tar_path="${_stage_dir}/${_tar_name}"
+        if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/archive/refs/tags/${INSTALL_REF}.tar.gz" -o "${_tar_path}" 2>/dev/null; then
+            _sums_path="${_stage_dir}/checksums.txt"
+            if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/releases/download/${INSTALL_REF}/checksums.txt" -o "${_sums_path}" 2>/dev/null \
+                && grep -qE "[[:space:]]${_tar_name}$" "${_sums_path}"; then
+                if ! (cd "${_stage_dir}" && grep -E "[[:space:]]${_tar_name}$" checksums.txt | sha256sum -c - >/dev/null 2>&1); then
+                    echo "[ERROR] SHA-256 checksum verification failed for ${_tar_name}!" >&2
+                    rm -rf "${_stage_dir}"
+                    exit 1
+                fi
+            fi
+            if tar -xzf "${_tar_path}" --strip-components=1 -C "${REPO_DIR}" 2>/dev/null; then
+                downloaded=1
+            else
+                rm -rf "${REPO_DIR:?}"/*
+            fi
         fi
+        rm -rf "${_stage_dir}"
     fi
 
     if [[ "${downloaded}" -eq 0 ]]; then
         branch_ref="${INSTALL_REF:-main}"
-        if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/archive/refs/heads/${branch_ref}.tar.gz" \
-            | tar -xz --strip-components=1 -C "${REPO_DIR}" 2>/dev/null; then
+        _stage_dir="$(umask 077 && mktemp -d "${_tmp_base}/litecontrol-stage.XXXXXX")"
+        chmod 700 "${_stage_dir}"
+        _tar_path="${_stage_dir}/branch.tar.gz"
+        if curl -fsSL "https://github.com/${GITHUB_REPO_SLUG}/archive/refs/heads/${branch_ref}.tar.gz" -o "${_tar_path}" 2>/dev/null \
+            && tar -xzf "${_tar_path}" --strip-components=1 -C "${REPO_DIR}" 2>/dev/null; then
             downloaded=1
         else
             rm -rf "${REPO_DIR:?}"/*
         fi
+        rm -rf "${_stage_dir}"
     fi
 
     if [[ "${downloaded}" -eq 0 ]]; then

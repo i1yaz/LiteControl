@@ -23,17 +23,28 @@ do_install() {
     local db_user="litecontrol"
     local db_name="litecontrol"
     local db_pass
-    db_pass=$(get_secret "mysql_panel_password" 2>/dev/null || echo "secret")
+    db_pass=$(get_secret "mysql_panel_password" 2>/dev/null || true)
+    if [[ -z "${db_pass}" ]]; then
+        log_error "Missing required secret 'mysql_panel_password'."
+        exit 1
+    fi
 
     mkdir -p "${PUREFTPD_CONF_DIR}/conf" "${PUREFTPD_CONF_DIR}/db"
 
     # Configure MySQL backend
     local tpl="${BASE_DIR}/templates/modules/pure-ftpd/pure-ftpd-mysql.conf.tpl"
     if [[ -f "${tpl}" ]]; then
-        sed -e "s|{{DB_USER}}|${db_user}|g" \
-            -e "s|{{DB_PASS}}|${db_pass}|g" \
-            -e "s|{{DB_NAME}}|${db_name}|g" \
-            "${tpl}" > "${PUREFTPD_CONF_DIR}/db/mysql.conf"
+        (
+            umask 077
+            sed -e "s|{{DB_USER}}|${db_user}|g" \
+                -e "s|{{DB_PASS}}|${db_pass}|g" \
+                -e "s|{{DB_NAME}}|${db_name}|g" \
+                "${tpl}" > "${PUREFTPD_CONF_DIR}/db/mysql.conf"
+        )
+        if [[ "$(id -u)" -eq 0 ]]; then
+            chown root:root "${PUREFTPD_CONF_DIR}/db/mysql.conf"
+        fi
+        chmod 600 "${PUREFTPD_CONF_DIR}/db/mysql.conf"
     fi
 
     # Configure Pure-FTPd runtime parameters

@@ -549,12 +549,17 @@ def restore_databases(
             eph_pass = secrets.token_urlsafe(24)
 
             # 1. Create DB and ephemeral least-privilege user as MySQL root
+            escaped_db = (
+                db_name.replace("\\", "\\\\")
+                .replace("_", "\\_")
+                .replace("%", "\\%")
+            )
             setup_sql = (
                 f"CREATE DATABASE IF NOT EXISTS `{db_name}`;\n"
                 f"CREATE USER '{eph_user}'@'localhost' IDENTIFIED BY '{eph_pass}';\n"
                 f"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, "
                 f"CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, "
-                f"CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER ON `{db_name}`.* "
+                f"CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER ON `{escaped_db}`.* "
                 f"TO '{eph_user}'@'localhost';\n"
                 "FLUSH PRIVILEGES;\n"
             )

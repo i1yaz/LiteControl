@@ -65,7 +65,11 @@ do_install() {
     local db_user="litecontrol"
     local db_name="pdns"
     local db_pass
-    db_pass=$(get_secret "mysql_panel_password" 2>/dev/null || echo "secret")
+    db_pass=$(get_secret "mysql_panel_password" 2>/dev/null || true)
+    if [[ -z "${db_pass}" ]]; then
+        log_error "Missing required secret 'mysql_panel_password'."
+        exit 1
+    fi
     local srv_host
     srv_host=$(hostname 2>/dev/null || echo "localhost")
 

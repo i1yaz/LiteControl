@@ -36,16 +36,29 @@ ensure_install_log() {
     local log_dir
     log_dir="$(dirname "${IMUNIFY_INSTALL_LOG}")"
     mkdir -p "${log_dir}"
-    chmod 0755 "${log_dir}" 2>/dev/null || true
-    : > "${IMUNIFY_INSTALL_LOG}"
-    chmod 0644 "${IMUNIFY_INSTALL_LOG}" 2>/dev/null || true
-    if id "${LC_USER}" >/dev/null 2>&1; then
-        chown "${LC_USER}:${LC_GROUP}" "${IMUNIFY_INSTALL_LOG}" 2>/dev/null || true
+    if [[ "$(id -u)" -eq 0 ]] && getent group "${LC_GROUP}" >/dev/null 2>&1; then
+        chown "root:${LC_GROUP}" "${log_dir}" 2>/dev/null || true
     fi
+    chmod 0750 "${log_dir}" 2>/dev/null || true
+
+    if [[ -L "${IMUNIFY_INSTALL_LOG}" ]]; then
+        log_error "Refusing symlinked install log: ${IMUNIFY_INSTALL_LOG}"
+        exit 1
+    fi
+
+    (umask 027; : > "${IMUNIFY_INSTALL_LOG}")
+    if [[ "$(id -u)" -eq 0 ]] && getent group "${LC_GROUP}" >/dev/null 2>&1; then
+        chown "root:${LC_GROUP}" "${IMUNIFY_INSTALL_LOG}" 2>/dev/null || true
+    fi
+    chmod 0640 "${IMUNIFY_INSTALL_LOG}" 2>/dev/null || true
 }
 
 append_install_log() {
     local msg="$1"
+    if [[ -L "${IMUNIFY_INSTALL_LOG}" ]]; then
+        log_error "Refusing to append to symlinked install log: ${IMUNIFY_INSTALL_LOG}"
+        return 1
+    fi
     printf "[%s] %s\n" "$(date '+%Y-%m-%d %H:%M:%S')" "${msg}" >> "${IMUNIFY_INSTALL_LOG}" 2>/dev/null || true
 }
 
@@ -160,9 +173,10 @@ do_install() {
             dnf install -y epel-release >> "${IMUNIFY_INSTALL_LOG}" 2>&1 || true
         fi
 
-        mkdir -p "${IMUNIFY_DEPLOY_DIR}"
-        chmod 0700 "${IMUNIFY_DEPLOY_DIR}"
-        local deploy_script="${IMUNIFY_DEPLOY_DIR}/imav-deploy.sh"
+        local deploy_tmp_dir
+        deploy_tmp_dir="$(lc_make_secure_tmpdir "lc-imunify")"
+        local deploy_script="${deploy_tmp_dir}/imav-deploy.sh"
+        trap 'rm -rf "${deploy_tmp_dir:-}"' RETURN
 
         # 1. Stop any hung deploy process (self-excluding pattern)
         pkill -f '[i]mav-deploy.sh' >/dev/null 2>&1 || true
@@ -173,12 +187,14 @@ do_install() {
             if ! wget -qO "${deploy_script}" "${IMUNIFY_DEPLOY_URL}" >> "${IMUNIFY_INSTALL_LOG}" 2>&1; then
                 append_install_log "ERROR: ImunifyAV installer download failed."
                 log_error "ImunifyAV installer download failed."
+                rm -rf "${deploy_tmp_dir}"
                 exit 1
             fi
         else
             if ! curl -fsSL "${IMUNIFY_DEPLOY_URL}" -o "${deploy_script}" >> "${IMUNIFY_INSTALL_LOG}" 2>&1; then
                 append_install_log "ERROR: ImunifyAV installer download failed."
                 log_error "ImunifyAV installer download failed."
+                rm -rf "${deploy_tmp_dir}"
                 exit 1
             fi
         fi
@@ -196,8 +212,11 @@ do_install() {
         if ! bash "${deploy_script}" --yes >> "${IMUNIFY_INSTALL_LOG}" 2>&1; then
             append_install_log "ERROR: ImunifyAV installer exited with a non-zero status. Check ${IMUNIFY_INSTALL_LOG}."
             log_error "ImunifyAV installation failed. Check ${IMUNIFY_INSTALL_LOG} for details."
+            rm -rf "${deploy_tmp_dir}"
             exit 1
         fi
+        rm -rf "${deploy_tmp_dir}"
+        trap - RETURN
 
         # 5. Fix execute.py permissions & SELinux contexts
         fix_ui_permissions_and_selinux

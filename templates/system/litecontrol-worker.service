@@ -1,6 +1,6 @@
 [Unit]
 Description=LiteControl Laravel Queue Worker
-After=network.target mariadb.service redis-server.service
+After=network.target mariadb.service redis-server.service redis.service
 
 [Service]
 User=litecontrol

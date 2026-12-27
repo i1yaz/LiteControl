@@ -67,8 +67,8 @@ tuning  {
 }
 
 fileAccessControl  {
-  followSymbolLink        1
-  checkSymbolLink         0
+  followSymbolLink        2
+  checkSymbolLink         1
   requiredPermissionMask  000
   restrictedPermissionMask 000
 }
