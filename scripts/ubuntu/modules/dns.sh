@@ -13,6 +13,34 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 ACTION="${1:-install}"
 PDNS_CONF_DIR="${PDNS_CONF_DIR:-/etc/powerdns}"
 
+run_mysql_root() {
+    if [[ -r /root/.my.cnf ]]; then
+        mysql --defaults-file=/root/.my.cnf "$@"
+        return $?
+    fi
+
+    local root_pass
+    root_pass=$(get_secret "mysql_root_password" 2>/dev/null || echo "")
+
+    local tmp_cnf
+    tmp_cnf=$(umask 077 && mktemp /tmp/lc-mysql-root.XXXXXX.cnf)
+    trap 'rm -f "${tmp_cnf:-}"' RETURN
+
+    {
+        printf '[client]\n'
+        printf 'user=root\n'
+        if [[ -n "${root_pass}" ]]; then
+            printf 'password=%s\n' "${root_pass}"
+        fi
+    } > "${tmp_cnf}"
+
+    mysql --defaults-extra-file="${tmp_cnf}" "$@"
+    local rc=$?
+    rm -f "${tmp_cnf}"
+    trap - RETURN
+    return "${rc}"
+}
+
 do_install() {
     log_info "Configuring PowerDNS module..."
 
@@ -60,15 +88,13 @@ do_install() {
     # Initialize dedicated PowerDNS database and schema (isolated from litecontrol.domains)
     local schema_file="${BASE_DIR}/templates/modules/powerdns/schema.mysql.sql"
     if [[ "${LC_TEST_MODE:-0}" != "1" && -f "${schema_file}" ]]; then
-        local root_pass
-        root_pass=$(get_secret "mysql_root_password" 2>/dev/null || echo "")
-        mysql -u root -p"${root_pass}" -e "
-            CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET latin1;
-            GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'127.0.0.1';
-            GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'localhost';
-            FLUSH PRIVILEGES;
-        " 2>/dev/null || true
-        mysql -u root -p"${root_pass}" "${db_name}" < "${schema_file}" 2>/dev/null || true
+        run_mysql_root <<SQL 2>/dev/null || true
+CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET latin1;
+GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+        run_mysql_root "${db_name}" < "${schema_file}" 2>/dev/null || true
     fi
 
     # Open firewall ports and ensure Go CLI binary (`lc-cli-go`) is compiled for `lc-cli pdns`

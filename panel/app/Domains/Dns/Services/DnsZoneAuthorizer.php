@@ -145,6 +145,12 @@ final class DnsZoneAuthorizer
             return false;
         }
 
+        if ($actor->isReseller() && ! $domain->isOwnedBy($actor)) {
+            if (! $this->aclGate->allows($actor, ResellerPermission::DnsManage)) {
+                return false;
+            }
+        }
+
         return $this->featureGate->allows($domain->user, PanelFeature::Dns);
     }
 
@@ -164,6 +170,10 @@ final class DnsZoneAuthorizer
         $domain = $this->resolveMatchedDomain($actor, $zoneName);
         if (! $domain instanceof Domain || ! $domain->user instanceof User) {
             abort(403, 'You do not have access to this DNS zone.');
+        }
+
+        if ($actor->isReseller() && ! $domain->isOwnedBy($actor)) {
+            $this->aclGate->authorize($actor, ResellerPermission::DnsManage);
         }
 
         $context = TenantContext::forOwnedResource($actor, $domain);
@@ -243,12 +253,28 @@ final class DnsZoneAuthorizer
     private function visibleDomainLookup(User $actor): array
     {
         $domains = Domain::query()
+            ->with('user.package')
             ->visibleTo($actor)
-            ->pluck('domain');
+            ->get(['id', 'user_id', 'domain']);
+
+        $canManageChildDns = ! $actor->isReseller()
+            || $this->aclGate->allows($actor, ResellerPermission::DnsManage);
 
         $lookup = [];
-        foreach ($domains as $domainName) {
-            $normalized = $this->normalizeZoneToDomain((string) $domainName);
+        foreach ($domains as $domain) {
+            if (! $domain->user instanceof User) {
+                continue;
+            }
+
+            if ($actor->isReseller() && ! $domain->isOwnedBy($actor) && ! $canManageChildDns) {
+                continue;
+            }
+
+            if (! $this->featureGate->allows($domain->user, PanelFeature::Dns)) {
+                continue;
+            }
+
+            $normalized = $this->normalizeZoneToDomain((string) $domain->domain);
             if ($normalized !== '') {
                 $lookup[$normalized] = true;
             }

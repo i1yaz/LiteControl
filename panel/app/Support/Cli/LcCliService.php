@@ -45,9 +45,9 @@ class LcCliService
         $count = count($redacted);
         for ($i = 0; $i < $count; $i++) {
             $val = (string) $redacted[$i];
-            if (preg_match('/^(--(?:db-)?pass(?:word)?)=.+$/i', $val, $m)) {
+            if (preg_match('/^(--(?:(?:db-)?pass(?:word)?|payload))=.+$/i', $val, $m)) {
                 $redacted[$i] = $m[1].'=[REDACTED]';
-            } elseif (preg_match('/^--(?:db-)?pass(?:word)?$/i', $val) && $i + 1 < $count) {
+            } elseif (preg_match('/^--(?:(?:db-)?pass(?:word)?|payload)$/i', $val) && $i + 1 < $count) {
                 $redacted[$i + 1] = '[REDACTED]';
                 $i++;
             }

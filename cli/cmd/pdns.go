@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/litecontrol/lc-cli/internal/pdns"
 )
+
+const maxPdnsPayloadBytes = 1 << 20 // 1 MiB
 
 type cliEnvelope struct {
 	Status  string `json:"status"`
@@ -61,28 +64,17 @@ func runPdnsStatus(args []string, stdout io.Writer) error {
 }
 
 func runPdnsApplyConfig(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("pdns apply-config", flag.ContinueOnError)
-	payloadJSON := fs.String("payload", "", "JSON configuration payload for 99-litecontrol.conf (required)")
+	return runPdnsApplyConfigWithStdin(args, os.Stdin, stdout)
+}
 
-	if err := fs.Parse(args); err != nil {
+func runPdnsApplyConfigWithStdin(args []string, stdin io.Reader, stdout io.Writer) error {
+	payload, err := parsePdnsApplyConfigArgs(args, stdin)
+	if err != nil {
 		if err == flag.ErrHelp {
 			return nil
 		}
-		return err
-	}
-
-	if *payloadJSON == "" {
-		fs.Usage()
-		err := fmt.Errorf("--payload is required")
 		_ = writeJSONEnvelope(stdout, "error", err.Error(), nil)
 		return err
-	}
-
-	var payload pdns.ConfigPayload
-	if err := json.Unmarshal([]byte(*payloadJSON), &payload); err != nil {
-		wrapErr := fmt.Errorf("invalid --payload JSON: %w", err)
-		_ = writeJSONEnvelope(stdout, "error", wrapErr.Error(), nil)
-		return wrapErr
 	}
 
 	mgr := pdns.NewManager()
@@ -93,6 +85,52 @@ func runPdnsApplyConfig(args []string, stdout io.Writer) error {
 	}
 
 	return writeJSONEnvelope(stdout, "success", "PowerDNS configuration validated and applied.", res)
+}
+
+func parsePdnsApplyConfigArgs(args []string, stdin io.Reader) (pdns.ConfigPayload, error) {
+	var payload pdns.ConfigPayload
+
+	fs := flag.NewFlagSet("pdns apply-config", flag.ContinueOnError)
+	payloadJSON := fs.String("payload", "", "JSON configuration payload for 99-litecontrol.conf")
+	payloadStdin := fs.Bool("payload-stdin", false, "Read JSON configuration payload from stdin")
+
+	if err := fs.Parse(args); err != nil {
+		return payload, err
+	}
+
+	if *payloadJSON != "" && *payloadStdin {
+		return payload, fmt.Errorf("cannot specify both --payload and --payload-stdin")
+	}
+
+	var raw []byte
+	if *payloadStdin {
+		if stdin == nil {
+			return payload, fmt.Errorf("--payload-stdin received empty input")
+		}
+		limited, err := io.ReadAll(io.LimitReader(stdin, maxPdnsPayloadBytes+1))
+		if err != nil {
+			return payload, fmt.Errorf("failed reading --payload-stdin: %w", err)
+		}
+		if len(limited) > maxPdnsPayloadBytes {
+			return payload, fmt.Errorf("--payload-stdin exceeds maximum size of %d bytes", maxPdnsPayloadBytes)
+		}
+		raw = bytes.TrimSpace(limited)
+		if len(raw) == 0 {
+			return payload, fmt.Errorf("--payload-stdin received empty input")
+		}
+	} else {
+		if *payloadJSON == "" {
+			fs.Usage()
+			return payload, fmt.Errorf("--payload or --payload-stdin is required")
+		}
+		raw = []byte(*payloadJSON)
+	}
+
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return payload, fmt.Errorf("invalid payload JSON: %w", err)
+	}
+
+	return payload, nil
 }
 
 func writeJSONEnvelope(w io.Writer, status string, message string, data any) error {

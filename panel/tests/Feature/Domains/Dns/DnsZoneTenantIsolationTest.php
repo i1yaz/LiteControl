@@ -123,6 +123,28 @@ function fakePowerDnsClient(): PowerDnsClientInterface
     ])->byDefault();
     $mock->shouldReceive('exportZone')->andReturn('; zone export')->byDefault();
     $mock->shouldReceive('patchRrsets')->andReturnNull()->byDefault();
+    $mock->shouldReceive('searchData')->andReturn([
+        [
+            'object_type' => 'record',
+            'zone_id' => 'alpha.test.',
+            'zone' => 'alpha.test.',
+            'name' => 'www.alpha.test.',
+            'type' => 'A',
+            'ttl' => 3600,
+            'content' => '203.0.113.10',
+            'disabled' => false,
+        ],
+        [
+            'object_type' => 'record',
+            'zone_id' => 'beta.test.',
+            'zone' => 'beta.test.',
+            'name' => 'www.beta.test.',
+            'type' => 'A',
+            'ttl' => 3600,
+            'content' => '203.0.113.20',
+            'disabled' => false,
+        ],
+    ])->byDefault();
 
     app()->instance(PowerDnsClientInterface::class, $mock);
 
@@ -239,21 +261,35 @@ it('enforces ResellerPermission::DnsManage and child package feature ceiling for
         'allowed_features' => PanelFeature::allEnabled(),
     ]);
 
-    // Reseller with DnsManage can view & mutate childAllowed's zone
+    // Reseller with DnsManage sees only childAllowed's zone (excludes childDenied whose package disables dns)
+    $this->actingAs($reseller)
+        ->get('/dns/zones?q=203.0.113')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dns/Zones')
+            ->has('zones', 1)
+            ->where('zones.0.ascii_name', 'alpha.test')
+            ->has('searchResults', 1)
+            ->where('searchResults.0.zone_id', 'alpha.test.')
+        );
+
+    // Reseller with DnsManage can view, export & mutate childAllowed's zone
     $this->actingAs($reseller)->get('/dns/zones/alpha.test./records')->assertOk();
+    $this->actingAs($reseller)->get('/dns/zones/alpha.test./export')->assertOk();
     $this->actingAs($reseller)->patch('/dns/zones/alpha.test./records', [
         'rrsets' => [
             ['name' => 'www.alpha.test.', 'type' => 'A', 'changetype' => 'REPLACE', 'ttl' => 3600, 'records' => [['content' => '203.0.113.11']]],
         ],
     ])->assertRedirect();
 
-    // Child whose package disables dns -> 403
+    // Child whose package disables dns -> 403 on view and export
     $this->actingAs($reseller)->get('/dns/zones/beta.test./records')->assertForbidden();
+    $this->actingAs($reseller)->get('/dns/zones/beta.test./export')->assertForbidden();
 
     // Foreign user's zone -> 403
     $this->actingAs($reseller)->get('/dns/zones/foreign.test./records')->assertForbidden();
 
-    // Revoking DnsManage blocks child mutations
+    // Revoking DnsManage blocks child view, export, listing, search, and mutations
     $aclWithoutDns = ResellerAclProfile::create([
         'name' => 'Without DNS',
         'slug' => 'without-dns-test',
@@ -262,7 +298,21 @@ it('enforces ResellerPermission::DnsManage and child package feature ceiling for
     ]);
     $profile->update(['acl_profile_id' => $aclWithoutDns->id]);
 
-    $this->actingAs($reseller->fresh())->patch('/dns/zones/alpha.test./records', [
+    $freshReseller = $reseller->fresh();
+
+    $this->actingAs($freshReseller)
+        ->get('/dns/zones?q=203.0.113')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dns/Zones')
+            ->has('zones', 0)
+            ->has('searchResults', 0)
+        );
+
+    $this->actingAs($freshReseller)->get('/dns/zones/alpha.test./records')->assertForbidden();
+    $this->actingAs($freshReseller)->get('/dns/zones/alpha.test./export')->assertForbidden();
+
+    $this->actingAs($freshReseller)->patch('/dns/zones/alpha.test./records', [
         'rrsets' => [
             ['name' => 'www.alpha.test.', 'type' => 'A', 'changetype' => 'REPLACE', 'ttl' => 3600, 'records' => [['content' => '203.0.113.12']]],
         ],

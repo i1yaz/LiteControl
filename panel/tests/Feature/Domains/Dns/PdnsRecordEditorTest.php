@@ -427,3 +427,91 @@ it('blocks record mutations and SOA edits on Secondary (read-only) zones with HT
 
     Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH');
 });
+
+it('validates RRSet comment count, length, and control characters with HTTP 422 and enforces server-side attribution', function (): void {
+    $patchedPayloads = [];
+
+    Http::fake(function (Request $request) use (&$patchedPayloads) {
+        if ($request->method() === 'GET' && str_contains($request->url(), '/zones/example.com.')) {
+            return Http::response([
+                'id' => 'example.com.',
+                'name' => 'example.com.',
+                'kind' => 'Primary',
+                'serial' => 2026112101,
+                'rrsets' => [],
+            ], 200);
+        }
+
+        if ($request->method() === 'PATCH' && str_contains($request->url(), '/zones/example.com.')) {
+            $patchedPayloads[] = $request->data();
+
+            return Http::response('', 204);
+        }
+
+        return Http::response([], 200);
+    });
+
+    // 1. Rejects >20 comments
+    $tooManyComments = array_fill(0, 21, ['content' => 'comment']);
+    $this->actingAs($this->admin)->patchJson('/dns/zones/example.com/records', [
+        'rrsets' => [[
+            'name' => 'www',
+            'type' => 'A',
+            'ttl' => 300,
+            'changetype' => 'REPLACE',
+            'records' => [['content' => '203.0.113.10']],
+            'comments' => $tooManyComments,
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['rrsets.0.comments']);
+
+    // 2. Rejects >255-char comment content
+    $this->actingAs($this->admin)->patchJson('/dns/zones/example.com/records', [
+        'rrsets' => [[
+            'name' => 'www',
+            'type' => 'A',
+            'ttl' => 300,
+            'changetype' => 'REPLACE',
+            'records' => [['content' => '203.0.113.10']],
+            'comments' => [['content' => str_repeat('x', 256)]],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['rrsets.0.comments.0.content']);
+
+    // 3. Rejects control characters (\n, \x00) in comment content
+    foreach (["line1\nline2", "null\x00byte"] as $badComment) {
+        $this->actingAs($this->admin)->patchJson('/dns/zones/example.com/records', [
+            'rrsets' => [[
+                'name' => 'www',
+                'type' => 'A',
+                'ttl' => 300,
+                'changetype' => 'REPLACE',
+                'records' => [['content' => '203.0.113.10']],
+                'comments' => [['content' => $badComment]],
+            ]],
+        ])->assertUnprocessable()->assertJsonValidationErrors(['rrsets.0.comments.0.content']);
+    }
+
+    // 4. Valid comment overwrites spoofed client account and modified_at with actor username and server timestamp
+    $before = time();
+    $this->actingAs($this->admin)->patch('/dns/zones/example.com/records', [
+        'rrsets' => [[
+            'name' => 'www',
+            'type' => 'A',
+            'ttl' => 300,
+            'changetype' => 'REPLACE',
+            'records' => [['content' => '203.0.113.10']],
+            'comments' => [
+                ['content' => 'Legitimate note', 'account' => 'spoofed-root', 'modified_at' => 12345],
+            ],
+        ]],
+    ])->assertRedirect();
+    $after = time();
+
+    expect($patchedPayloads)->toHaveCount(1);
+    $sentComment = $patchedPayloads[0]['rrsets'][0]['comments'][0] ?? null;
+    expect($sentComment)->toBeArray()
+        ->and($sentComment['content'])->toBe('Legitimate note')
+        ->and($sentComment['account'])->toBe('pdnsrecordadmin')
+        ->and($sentComment['modified_at'])->toBeInt()
+        ->and($sentComment['modified_at'])->toBeGreaterThanOrEqual($before)
+        ->and($sentComment['modified_at'])->toBeLessThanOrEqual($after);
+});

@@ -61,8 +61,9 @@ final class UpdateZoneSoaAction
             zoneName: $canonicalZoneId,
         );
 
+        $commentAccount = $actor?->username ?? 'litecontrol';
         $comments = $payload->comment !== null
-            ? [['content' => $payload->comment, 'account' => $actor?->username ?? 'litecontrol']]
+            ? [['content' => $payload->comment]]
             : [];
 
         $soaRrset = $this->payloadBuilder->buildReplace(
@@ -74,6 +75,7 @@ final class UpdateZoneSoaAction
                 ['content' => $normalizedSoaContent, 'disabled' => false],
             ],
             comments: $comments,
+            commentAccount: $commentAccount,
         );
 
         $this->powerDnsClient->patchRrsets($canonicalZoneId, [$soaRrset]);

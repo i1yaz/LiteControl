@@ -41,7 +41,8 @@ class UpdateZoneRrsetsRequest extends FormRequest
                 'max:'.RecordValidator::MAX_TTL,
             ],
             'rrsets.*.records' => ['nullable', 'array'],
-            'rrsets.*.comments' => ['nullable', 'array'],
+            'rrsets.*.comments' => ['nullable', 'array', 'max:20'],
+            'rrsets.*.comments.*.content' => ['required', 'string', 'max:255', 'not_regex:/[\x00-\x1F\x7F]/'],
         ];
     }
 }

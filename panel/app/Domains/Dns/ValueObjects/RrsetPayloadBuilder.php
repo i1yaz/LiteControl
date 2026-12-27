@@ -39,6 +39,7 @@ final readonly class RrsetPayloadBuilder
         int $ttl,
         array $records,
         array $comments = [],
+        string $commentAccount = 'litecontrol',
     ): array {
         $canonicalZone = $this->zoneNameNormalizer->ensureTrailingDot($zoneName);
         $validatedType = $this->validator->validateType($type);
@@ -76,7 +77,7 @@ final readonly class RrsetPayloadBuilder
             'records' => $normalizedRecords,
         ];
 
-        $normalizedComments = $this->normalizeComments($comments);
+        $normalizedComments = $this->normalizeComments($comments, $commentAccount);
         if ($normalizedComments !== []) {
             $payload['comments'] = $normalizedComments;
         }
@@ -219,7 +220,7 @@ final readonly class RrsetPayloadBuilder
      *
      * @throws InvalidArgumentException
      */
-    public function buildFromOperation(string $zoneName, array $operation): array
+    public function buildFromOperation(string $zoneName, array $operation, string $commentAccount = 'litecontrol'): array
     {
         $changetype = isset($operation['changetype']) && is_string($operation['changetype'])
             ? strtoupper(trim($operation['changetype']))
@@ -293,6 +294,7 @@ final readonly class RrsetPayloadBuilder
             ttl: $ttl,
             records: $records,
             comments: $comments,
+            commentAccount: $commentAccount,
         );
     }
 
@@ -310,6 +312,7 @@ final readonly class RrsetPayloadBuilder
         string $zoneName,
         array $operations,
         array $existingRrsets = [],
+        string $commentAccount = 'litecontrol',
     ): array {
         $canonicalZone = $this->zoneNameNormalizer->ensureTrailingDot($zoneName);
 
@@ -323,7 +326,7 @@ final readonly class RrsetPayloadBuilder
                 throw new InvalidArgumentException('Each RRSet operation in a batch PATCH payload must be an array.');
             }
 
-            $builtRrsets[] = $this->buildFromOperation($canonicalZone, $operation);
+            $builtRrsets[] = $this->buildFromOperation($canonicalZone, $operation, $commentAccount);
         }
 
         $this->validator->assertBatchCnameExclusivity($canonicalZone, $builtRrsets, $existingRrsets);
@@ -441,53 +444,48 @@ final readonly class RrsetPayloadBuilder
     }
 
     /**
-     * Normalize optional RRSet comments (`[{ content, account, modified_at? }]`).
+     * Normalize optional RRSet comments (`[{ content, account, modified_at }]`).
+     * Client-supplied `account` and `modified_at` are ignored; both are enforced server-side.
      *
      * @param  list<string|array<string, mixed>>  $comments
-     * @return list<array{content: string, account: string, modified_at?: int}>
+     * @return list<array{content: string, account: string, modified_at: int}>
      */
-    private function normalizeComments(array $comments): array
+    private function normalizeComments(array $comments, string $commentAccount = 'litecontrol'): array
     {
+        if (count($comments) > 20) {
+            throw new InvalidArgumentException('RRSet cannot contain more than 20 comments.');
+        }
+
+        $account = trim($commentAccount) !== '' ? trim($commentAccount) : 'litecontrol';
+        $modifiedAt = time();
         $normalized = [];
 
         foreach ($comments as $comment) {
             if (is_string($comment)) {
-                $trimmed = trim($comment);
-                if ($trimmed === '') {
-                    continue;
-                }
-
-                $normalized[] = [
-                    'content' => $trimmed,
-                    'account' => 'litecontrol',
-                ];
-
-                continue;
-            }
-
-            if (! is_array($comment)) {
+                $content = trim($comment);
+            } elseif (is_array($comment)) {
+                $content = isset($comment['content']) && is_string($comment['content']) ? trim($comment['content']) : '';
+            } else {
                 throw new InvalidArgumentException('RRSet comment entry must be a string or an associative array.');
             }
 
-            $content = isset($comment['content']) && is_string($comment['content']) ? trim($comment['content']) : '';
             if ($content === '') {
                 continue;
             }
 
-            $account = isset($comment['account']) && is_string($comment['account']) && trim($comment['account']) !== ''
-                ? trim($comment['account'])
-                : 'litecontrol';
-
-            $entry = [
-                'content' => $content,
-                'account' => $account,
-            ];
-
-            if (isset($comment['modified_at']) && is_numeric($comment['modified_at'])) {
-                $entry['modified_at'] = (int) $comment['modified_at'];
+            if (mb_strlen($content, 'UTF-8') > 255) {
+                throw new InvalidArgumentException('RRSet comment content cannot exceed 255 characters.');
             }
 
-            $normalized[] = $entry;
+            if (preg_match('/[\x00-\x1F\x7F]/', $content) === 1) {
+                throw new InvalidArgumentException('RRSet comment content cannot contain control characters.');
+            }
+
+            $normalized[] = [
+                'content' => $content,
+                'account' => $account,
+                'modified_at' => $modifiedAt,
+            ];
         }
 
         return $normalized;

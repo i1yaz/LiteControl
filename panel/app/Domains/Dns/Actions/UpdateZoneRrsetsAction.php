@@ -56,6 +56,7 @@ final class UpdateZoneRrsetsAction
             zoneName: $canonicalZoneId,
             operations: $operations,
             existingRrsets: $existingRrsets,
+            commentAccount: $actor?->username ?? 'litecontrol',
         );
 
         $builtRrsets = $patchPayload['rrsets'];

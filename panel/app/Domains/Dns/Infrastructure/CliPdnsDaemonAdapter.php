@@ -39,16 +39,14 @@ final class CliPdnsDaemonAdapter implements PdnsDaemonDriverInterface
     public function applyConfig(array $payload): array
     {
         $encoded = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-        $args = ['apply-config', '--payload', $encoded];
-        $res = $this->lcCli->run('pdns', $args);
+        $args = ['apply-config', '--payload-stdin'];
+        $res = $this->lcCli->run('pdns', $args, $encoded);
 
         if (($res['status'] ?? '') !== 'success') {
-            $redactedArgs = ['apply-config', '--payload', '[REDACTED]'];
-
             throw new LcCliException(
                 $res['message'] ?? 'Failed to validate and apply PowerDNS daemon configuration.',
                 'pdns',
-                $redactedArgs,
+                $args,
                 $res
             );
         }

@@ -105,4 +105,15 @@ class LcCliServiceTest extends TestCase
             ];
         });
     }
+
+    public function test_redact_args_masks_payload_flag_values(): void
+    {
+        $secretPayload = '{"api_key":"secret-key","webserver_password":"secret-pass"}';
+
+        $separate = LcCliService::redactArgs('pdns', ['apply-config', '--payload', $secretPayload]);
+        $this->assertSame(['apply-config', '--payload', '[REDACTED]'], $separate);
+
+        $equals = LcCliService::redactArgs('pdns', ['apply-config', '--payload='.$secretPayload]);
+        $this->assertSame(['apply-config', '--payload=[REDACTED]'], $equals);
+    }
 }

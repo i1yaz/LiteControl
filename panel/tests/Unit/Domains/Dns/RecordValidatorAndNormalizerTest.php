@@ -287,7 +287,8 @@ describe('RecordValidator — CNAME Apex & Conflict Rules (RFC 1034 / RFC 1912)'
 });
 
 describe('RrsetPayloadBuilder — REPLACE, DELETE, EXTEND, PRUNE & Batch PATCH Invariants', function (): void {
-    it('builds REPLACE payloads with normalized records and optional comments', function (): void {
+    it('builds REPLACE payloads with normalized records and server-attributed comments', function (): void {
+        $before = time();
         $payload = $this->builder->buildReplace(
             zoneName: 'example.com',
             name: 'www',
@@ -298,23 +299,25 @@ describe('RrsetPayloadBuilder — REPLACE, DELETE, EXTEND, PRUNE & Batch PATCH I
                 ['content' => '203.0.113.11', 'disabled' => true],
             ],
             comments: [
-                ['content' => 'Primary & failover web nodes', 'account' => 'admin'],
+                ['content' => 'Primary & failover web nodes', 'account' => 'spoofed-admin', 'modified_at' => 12345],
             ],
+            commentAccount: 'alice',
         );
+        $after = time();
 
-        expect($payload)->toBe([
-            'name' => 'www.example.com.',
-            'type' => 'A',
-            'ttl' => 300,
-            'changetype' => 'REPLACE',
-            'records' => [
+        expect($payload['name'])->toBe('www.example.com.')
+            ->and($payload['type'])->toBe('A')
+            ->and($payload['ttl'])->toBe(300)
+            ->and($payload['changetype'])->toBe('REPLACE')
+            ->and($payload['records'])->toBe([
                 ['content' => '203.0.113.10', 'disabled' => false],
                 ['content' => '203.0.113.11', 'disabled' => true],
-            ],
-            'comments' => [
-                ['content' => 'Primary & failover web nodes', 'account' => 'admin'],
-            ],
-        ]);
+            ])
+            ->and($payload['comments'])->toHaveCount(1)
+            ->and($payload['comments'][0]['content'])->toBe('Primary & failover web nodes')
+            ->and($payload['comments'][0]['account'])->toBe('alice')
+            ->and($payload['comments'][0]['modified_at'])->toBeGreaterThanOrEqual($before)
+            ->and($payload['comments'][0]['modified_at'])->toBeLessThanOrEqual($after);
     });
 
     it('enforces DELETE payload invariants: omits ttl completely and passes empty records and comments', function (): void {
